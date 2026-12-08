@@ -255,6 +255,25 @@ export function titleCase(str: string): string {
     return (str || '').replace(/_/g, ' ').replace(/\b\w/g, function (c: string) { return c.toUpperCase(); });
 }
 
+/**
+ * Web UI URL of the object a NetBox REST URL points at.
+ *
+ * NetBox serves every REST endpoint at its UI path under an `api/` segment,
+ * so dropping the first `api` segment of the path yields the UI page. Core
+ * brief serializers expose only the REST `url`; this is how a related object
+ * gets a link a person can follow. Works for absolute and relative URLs and
+ * under a BASE_PATH prefix; a URL with no `api` path segment is returned
+ * unchanged.
+ */
+export function uiUrlFromApiUrl(url: string): string {
+    const origin = /^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i.exec(url);
+    const prefix = origin ? origin[0] : '';
+    const rest = url.slice(prefix.length);
+    const pathEnd = rest.search(/[?#]/);
+    const path = pathEnd === -1 ? rest : rest.slice(0, pathEnd);
+    return prefix + path.replace('/api/', '/') + rest.slice(path.length);
+}
+
 export function getCookie(name: string): string | null {
     const value = '; ' + document.cookie;
     const parts = value.split('; ' + name + '=');

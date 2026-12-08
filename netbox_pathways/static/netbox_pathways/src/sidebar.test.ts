@@ -606,3 +606,53 @@ describe('Pathway detail URLs', () => {
         },
     );
 });
+
+// ---------------------------------------------------------------------------
+// Related-object links in the detail table open the web UI. NetBox core brief
+// serializers (Site, Location, Tenant, Cable, Circuit) carry only the REST
+// `url`, so the UI link is derived from it (refs #201).
+// ---------------------------------------------------------------------------
+
+describe('Detail related-object links', () => {
+    beforeEach(() => {
+        buildDOM(false);
+        mockDeps();
+        Sidebar.init(createMockMap() as any, false);
+    });
+
+    // Details are cached per feature, so each case opens its own structure.
+    async function relatedHref(structureId: number, nested: Record<string, unknown>): Promise<string | null> {
+        vi.stubGlobal('fetch', vi.fn(async () => ({
+            ok: true,
+            status: 200,
+            headers: { get: () => '' },
+            json: async () => ({ id: structureId, name: 'S' + structureId, site: nested }),
+        })));
+        Sidebar.showDetail(makeEntry({
+            props: { id: structureId, name: 'S' + structureId, url: '/structures/' + structureId + '/' },
+        }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const link = Array.from(document.querySelectorAll('#pw-detail-body td a'))
+            .find((a) => a.textContent === nested.display);
+        return link ? link.getAttribute('href') : null;
+    }
+
+    it('links a nested object without display_url to the UI, not the REST API', async () => {
+        const href = await relatedHref(2011, {
+            id: 1,
+            url: 'http://localhost/api/dcim/sites/1/',
+            display: 'Site A',
+        });
+        expect(href).toBe('http://localhost/dcim/sites/1/');
+    });
+
+    it('uses display_url verbatim when the serializer provides one', async () => {
+        const href = await relatedHref(2012, {
+            id: 1,
+            url: 'http://localhost/api/dcim/sites/1/',
+            display_url: 'http://localhost/custom/api/sites/1/',
+            display: 'Site A',
+        });
+        expect(href).toBe('http://localhost/custom/api/sites/1/');
+    });
+});
