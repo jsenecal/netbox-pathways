@@ -301,7 +301,26 @@ def _prefill_initial_from_parent(form, parent, field_names):
 # --- Structure ---
 
 
-class StructureForm(NetBoxModelForm):
+class NoNestedQuickAddMixin:
+    """Drop quick-add buttons from a form that is itself shown in a quick-add modal.
+
+    NetBox renders every quick-add form, under the ``quickadd`` prefix, into
+    the one shared modal and does not support nesting them. A quick-add button
+    inside that modal would load a second form over the first and discard
+    whatever the user had typed, so the fields fall back to the plain selector.
+    """
+
+    QUICK_ADD_PREFIX = "quickadd"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.prefix == self.QUICK_ADD_PREFIX:
+            for field in self.fields.values():
+                if getattr(field, "quick_add", False):
+                    field.quick_add = False
+
+
+class StructureForm(NoNestedQuickAddMixin, NetBoxModelForm):
     site = DynamicModelChoiceField(queryset=Site.objects.all(), required=False, selector=True, quick_add=True)
     location = DynamicModelChoiceField(
         queryset=Location.objects.all(),
@@ -484,7 +503,7 @@ def _pathway_fieldsets(pathway_type, fields):
     return tuple(fieldsets)
 
 
-class PathwayForm(PathwayEndpointFormMixin, NetBoxModelForm):
+class PathwayForm(NoNestedQuickAddMixin, PathwayEndpointFormMixin, NetBoxModelForm):
     """Add/edit form for every pathway type.
 
     The chosen type decides which fields the form has: changing it
@@ -728,7 +747,7 @@ class PathwayBulkEditForm(NetBoxModelBulkEditForm):
 _JUNCTION_CONDUITS = Pathway.objects.filter(pathway_type="conduit")
 
 
-class ConduitJunctionForm(NetBoxModelForm):
+class ConduitJunctionForm(NoNestedQuickAddMixin, NetBoxModelForm):
     trunk_conduit = DynamicModelChoiceField(
         queryset=_JUNCTION_CONDUITS,
         selector=True,
@@ -883,7 +902,7 @@ class RouteSegmentForm(forms.Form):
 # --- Pathway Location ---
 
 
-class PathwayLocationForm(NetBoxModelForm):
+class PathwayLocationForm(NoNestedQuickAddMixin, NetBoxModelForm):
     pathway = DynamicModelChoiceField(
         queryset=Pathway.objects.all(),
         selector=True,
@@ -921,7 +940,7 @@ class PathwayLocationForm(NetBoxModelForm):
 # --- Site Geometry ---
 
 
-class SiteGeometryForm(NetBoxModelForm):
+class SiteGeometryForm(NoNestedQuickAddMixin, NetBoxModelForm):
     site = DynamicModelChoiceField(
         queryset=Site.objects.all(),
         selector=True,
