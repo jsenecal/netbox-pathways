@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.gis.geos import LineString, Point
 
+from netbox_pathways import forms
 from netbox_pathways.geo import get_srid
 from netbox_pathways.models import Pathway, PlannedRoute, Structure
 
@@ -95,3 +96,10 @@ class TestPlannedRoute:
         )
         assert route.start_endpoint == structures[0]
         assert route.end_endpoint == structures[2]
+
+
+def test_planned_route_form_lists_endpoints_in_pathway_form_order():
+    """The Planned Route edit form orders its endpoints like the pathway form (#197)."""
+    endpoints = next(fs for fs in forms.PlannedRouteForm.fieldsets if fs.name == "Endpoints")
+
+    assert tuple(endpoints.items) == forms._ENDPOINT_FIELDS
