@@ -42,6 +42,7 @@ describe('widget initialisation after an htmx swap', () => {
     afterEach(() => {
         document.body.innerHTML = '';
         delete (globalThis as any).L;
+        delete (globalThis as any).ResizeObserver;
     });
 
     function insertWidget(fieldId: string): HTMLElement {
@@ -68,5 +69,35 @@ describe('widget initialisation after an htmx swap', () => {
         document.body.dispatchEvent(new Event('htmx:afterSettle', { bubbles: true }));
 
         expect(mapContainers).toEqual([widget]);
+    });
+
+    it('re-measures the map when its container changes size', () => {
+        // A quick-add modal swaps the widget in while it is still hidden, so
+        // Leaflet first measures an empty box.
+        const observed: Array<{ target: Element; notify: () => void }> = [];
+        (globalThis as any).ResizeObserver = class {
+            constructor(private callback: () => void) {}
+            observe(target: Element): void {
+                observed.push({ target, notify: this.callback });
+            }
+        };
+        const invalidations: unknown[] = [];
+        const L = leafletStub();
+        const map = new Proxy(L, {
+            get: (target, prop) =>
+                prop === 'invalidateSize'
+                    ? (options: unknown) => { invalidations.push(options); }
+                    : target[prop],
+        });
+        (globalThis as any).L = new Proxy(L, {
+            get: (target, prop) => (prop === 'map' ? () => map : target[prop]),
+        });
+        const widget = insertWidget('id_quickadd-geometry');
+
+        document.body.dispatchEvent(new Event('htmx:afterSettle', { bubbles: true }));
+
+        expect(observed.map((entry) => entry.target)).toEqual([widget]);
+        observed[0].notify();
+        expect(invalidations).toEqual([{ animate: false }]);
     });
 });

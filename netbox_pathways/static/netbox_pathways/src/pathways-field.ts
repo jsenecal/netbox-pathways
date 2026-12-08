@@ -9,6 +9,7 @@
 
 import { getControlOptions } from './draw-controls';
 import { computeAppendVertex, type AppendResult } from './geom-ops';
+import { keepMapSized } from './map-utils';
 import { addMaximizeControl, addPointHelperControl } from './widget-controls';
 import { wireWidgetShell } from './widget-shell';
 
@@ -57,6 +58,10 @@ function initWidget(container: HTMLElement): void {
     minZoom: resolveWidgetMinZoom(config),
     maxZoom: config.maxZoom ?? 22,
   });
+
+  // A form swapped into a modal (NetBox's quick add) is initialised while the
+  // modal is still hidden, so the first measurement is an empty box.
+  keepMapSized(map, container);
 
   // Add tile layers
   const baseLayers = config.baseLayers;
