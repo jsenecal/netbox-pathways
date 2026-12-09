@@ -5,21 +5,21 @@
  * Strategy: stub Leaflet globals (L.marker, L.divIcon, L.layerGroup) and
  * globalThis.fetch, then test the toggle preference, URL construction,
  * rendering rules (clusters skipped, endpoint-coincident points skipped,
- * non-interactive markers, high-zoom labels) and the refresh gating.
+ * non-interactive markers, high-zoom labels), the refresh gating and the
+ * re-read of the exclusions when the widget's endpoints change.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { MIN_REF_ZOOM, isRefEnabled, setRefEnabled } from './ref-prefs';
 import {
-    MIN_REF_ZOOM,
     LABEL_ZOOM,
-    isRefEnabled,
-    setRefEnabled,
     buildRefUrl,
     extractExcludePoints,
     readExclusions,
     renderReferenceStructures,
     refreshReferenceLayer,
     addToggleControl,
+    wireReferenceLayer,
 } from './reference-layer';
 
 // ---------------------------------------------------------------------------
@@ -46,6 +46,11 @@ function createMockLayerGroup() {
     marker: vi.fn((_latlng: any, _opts: any) => createMockMarker()),
     divIcon: vi.fn((opts: any) => ({ _type: 'divIcon', opts })),
     latLng: vi.fn((lat: number, lng: number) => ({ lat, lng })),
+    layerGroup: vi.fn(() => {
+        const group: any = createMockLayerGroup();
+        group.addTo = () => group;
+        return group;
+    }),
     Control: {
         extend: (proto: any) =>
             class {
@@ -179,6 +184,14 @@ describe('renderReferenceStructures', () => {
         expect(opts.interactive).toBe(false);
         expect(opts.keyboard).toBe(false);
         expect(opts.icon).toBeTruthy();
+    });
+
+    it('keeps the draw tools from snapping vertices to the markers', () => {
+        const group = createMockLayerGroup();
+        renderReferenceStructures(
+            group as unknown as L.LayerGroup, featureCollection([pointFeature(-73.55, 45.45)]), { zoom: 15 },
+        );
+        expect((L.marker as ReturnType<typeof vi.fn>).mock.calls[0][1].snapIgnore).toBe(true);
     });
 
     it('clears previous markers before rendering', () => {
@@ -408,5 +421,37 @@ describe('addToggleControl', () => {
         expect(button.title).toBe('Show nearby structures');
         expect(isRefEnabled()).toBe(false);
         expect(onToggle).toHaveBeenLastCalledWith(false);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Widget wiring
+// ---------------------------------------------------------------------------
+
+describe('wireReferenceLayer', () => {
+    it('re-reads the exclusions when the widget endpoints change', async () => {
+        document.body.innerHTML = '<div id="map" data-field-id="id_geometry"></div>';
+        const container = document.getElementById('map') as HTMLElement;
+        (globalThis as any).fetch = vi.fn(async () => ({
+            ok: true,
+            json: async () => featureCollection([pointFeature(-73.55, 45.45, { name: 'P-1' })]),
+        }));
+        const map = Object.assign(createMockMap(15), { getContainer: () => container, on: vi.fn() });
+
+        wireReferenceLayer(map as unknown as L.Map);
+        await vi.waitFor(() => expect(L.marker).toHaveBeenCalledTimes(1));
+
+        // The pole becomes the pathway's start: its locked marker replaces
+        // the reference one.
+        container.insertAdjacentHTML(
+            'afterend',
+            '<script type="application/json" id="id_geometry-endpoints">' +
+            '{"start": {"type": "Point", "coordinates": [-73.55, 45.45]}}</script>',
+        );
+        container.dispatchEvent(new CustomEvent('pathways:endpoints-changed'));
+
+        const group = (L.layerGroup as ReturnType<typeof vi.fn>).mock.results[0].value;
+        await vi.waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(group._layers).toHaveLength(0));
     });
 });

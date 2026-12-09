@@ -34,6 +34,8 @@ interface FieldReadyDetail {
   map: L.Map;
   drawnItems: L.FeatureGroup;
   geomType: string;
+  /** Shows a transient message in the helper status strip. */
+  showInfo: (msg: string) => void;
 }
 
 function initWidget(container: HTMLElement): void {
@@ -260,7 +262,7 @@ function initWidget(container: HTMLElement): void {
   // Fire ready event
   container.dispatchEvent(new CustomEvent<FieldReadyDetail>('pathways:field-ready', {
     bubbles: true,
-    detail: { map, drawnItems, geomType },
+    detail: { map, drawnItems, geomType, showInfo: (msg: string) => helperOpts.showInfo?.(msg) },
   }));
 
   // Wire surrounding widget shell (tabs, Coordinates free-text editor).
