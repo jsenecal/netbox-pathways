@@ -15,6 +15,7 @@ from tenancy.models import Tenant
 from utilities.fields import ColorField
 from utilities.querysets import RestrictedQuerySet
 
+from .attachment import anchor_geometry as resolve_anchor_geometry
 from .attachment import refresh_for_locations, refresh_for_site, resolve_anchor
 from .choices import (
     AerialTypeChoices,
@@ -921,21 +922,21 @@ class Pathway(LtreeModel, NetBoxModel):
             ids.append(memo[location_id])
         return tuple(ids)
 
-    def anchor_geometry(self, side):
-        """Geometry one end must land on, and what it is.
+    def anchor_details(self, side):
+        """Geometry one end must land on, what it is, and its structure.
 
-        (geom, "structure"), (geom, "junction") for a type whose ends may
-        hang from a junction on a trunk conduit, or (None, None).
+        (geom, "structure", structure), (geom, "junction", None) for a type
+        whose ends may hang from a junction on a trunk conduit, or
+        (None, None, None) -- see attachment.anchor_geometry().
         """
-        structure = self.anchor_structure(side)
-        if structure is not None and structure.geometry is not None:
-            return structure.geometry, "structure"
-        if "junction" in self.endpoint_kinds:
-            junction = getattr(self, f"{side}_junction", None)
-            junction_geom = junction.derived_geometry if junction is not None else None
-            if junction_geom is not None:
-                return junction_geom, "junction"
-        return None, None
+        junction = getattr(self, f"{side}_junction", None) if "junction" in self.endpoint_kinds else None
+        return resolve_anchor_geometry(
+            getattr(self, f"{side}_structure", None), getattr(self, f"{side}_location", None), junction
+        )
+
+    def anchor_geometry(self, side):
+        """Geometry one end must land on, and what it is: anchor_details() without the structure."""
+        return self.anchor_details(side)[:2]
 
     def _snap_geometry_end(self, side, geom, kind):
         """Snap the geometry's <side> end to geom; raise if it is not attached.

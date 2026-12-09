@@ -30,8 +30,20 @@ migrations on a 0.4.x database.
 - Conduit positions are unique per parent among conduits (as before for banks); innerduct positions are not unique, and innerduct `size` is optional.
 - `split_pathway` cascades everything inside the split pathway at any depth (innerducts in a direct buried pathway included) and refuses any pathway with a parent.
 - `ConduitJunction.trunk_conduit` and `branch_conduit` point at `Pathway`, limited to conduits.
+- The pathway form's map moves a line end onto its selected structure or junction only when the end was drawn close to it (within 20 pixels and 25 metres, or inside the footprint). Farther away the end stays where it was drawn and a notice explains that the form will not save as drawn; the 1 metre rule applied on save is unchanged. Before, the editor moved the end onto the selected structure whatever the distance, hiding a line drawn to the wrong structure (#200).
+- An end drawn inside a building footprint on a side that names a location (an indoor end) is left in place by the map editor instead of being moved onto the outline.
+- Vertices being drawn or dragged in the map widget no longer stick to the nearby-structures reference markers; only a line's two ends attach to a structure.
 
 ### Removed
+
+- Every pathway type, including submarine, cable tray and raceway, can be created and edited from the UI, and the navigation menu has a quick link per type that opens the list or the add form preset with `?pathway_type=` (#172).
+- Submarine pathways get a map layer, color, dash pattern and `/info` count.
+- Pathway filters `parent_id`, `ancestor_id` (everything inside a pathway, at any depth) and `descendant_id` (every pathway containing it), plus a filter for every type-specific field.
+- **Start and End from the map.** On the pathway form, finishing a line whose first or last vertex sits on a structure sets that structure as Start or End structure when the side is still empty, and lands the vertex on it. A side the map filled follows the line until it is changed by hand. Works while the nearby structures layer is on; locations and conduit junctions are still chosen in their fields (#200).
+- Choosing a start or end structure, location or conduit junction on the pathway form shows where that end lands on the map right away -- on create forms too -- and snaps the drawn line to it (#200).
+- `geo/anchor/` REST endpoint: where a pathway end lands, by reference (`?structure=`, `?location=`, `?junction=`) or the structure under a point (`?near=<lon>,<lat>&radius=`). Read-only; object view permissions apply.
+- `?containers=true` on `geo/pathways/` keeps only what the map draws; `?q=` there also matches a container through a matching descendant and reports it in `search_match`.
+- Branching support: a netbox-branching resolver for the cable-segment lashing table, map extents computed on the connection the router picks (so branch-only data counts), and a SRID system check scoped to the current schema (#103). The plugin devcontainer installs netbox-branching for manual testing.
 
 - The per-type pathway models `ConduitBank`, `Conduit`, `AerialSpan`, `DirectBuried` and `Innerduct` (multi-table inheritance children of `Pathway`). Every pathway is now one row of the single `Pathway` model (#103, #177).
 - The per-type UI URLs `/plugins/pathways/conduit-banks/`, `/conduits/`, `/aerial-spans/`, `/direct-buried/` and `/innerducts/`, with no redirects (#172).
@@ -50,6 +62,8 @@ migrations on a 0.4.x database.
 - The Planned Route edit form lists its endpoints in the same order as the pathway edit form: start structure, end structure, start location, end location (#197).
 - Related-object links in the map sidebar's Details section (Site, Location, Tenant, Installed by, Cable, Circuit) open the object's page in the web UI instead of its REST API endpoint (#201). The same applies to related objects shown by external map layers.
 - The geometry map appears in "Quick add" popups (for example Quick add on a pathway's start structure) instead of an empty box, and is redrawn to the popup's size once it opens (#198).
+- The pathway form's map shows and snaps to a selected conduit junction, as the documentation already described; only structures and locations were handled (#200).
+
 - A form opened through "Quick add" no longer shows quick-add buttons of its own. NetBox has a single quick-add popup, so clicking one replaced the form and discarded what had been typed; the object selector remains available there (#198).
 
 ### Upgrading

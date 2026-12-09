@@ -4,45 +4,24 @@
  * Listens for pathways:field-ready (fired by pathways-field.ts), adds a
  * toggle button to the in-map helper area, and when enabled fetches the
  * structures in the current viewport from the GeoJSON API and draws them
- * as non-interactive markers. Pure context: the markers never intercept
- * clicks meant for the draw tools and nothing snaps to them. See issue #83.
+ * as non-interactive markers. The markers never intercept clicks meant for
+ * the draw tools and the draw tools never snap a vertex to them: the only
+ * way a line attaches to one is the end pick in endpoint-markers.ts, which
+ * also tells this layer (pathways:endpoints-changed) when a structure
+ * became an endpoint and its locked marker takes over.
  */
 
-import { esc, featureAnchor, structureIcon } from './map-utils';
+import { esc, featureAnchor, geoApiBase, readJsonScript, structureIcon } from './map-utils';
+import { MIN_REF_ZOOM, isRefEnabled, setRefEnabled } from './ref-prefs';
 
-export const MIN_REF_ZOOM = 13;
 export const LABEL_ZOOM = 17;
 
-const PREF_KEY = 'netbox-pathways:widget-ref-structures';
 const COORD_EPSILON = 1e-7;  // ~1 cm in degrees; endpoint/API floats may differ in formatting
 const MARKER_SIZE = 16;
 
 // ---------------------------------------------------------------------------
-// Toggle preference
-// ---------------------------------------------------------------------------
-
-export function isRefEnabled(): boolean {
-    try {
-        return localStorage.getItem(PREF_KEY) !== '0';
-    } catch {
-        return true;
-    }
-}
-
-export function setRefEnabled(on: boolean): void {
-    try {
-        localStorage.setItem(PREF_KEY, on ? '1' : '0');
-    } catch { /* ignore */ }
-}
-
-// ---------------------------------------------------------------------------
 // Fetch URL
 // ---------------------------------------------------------------------------
-
-/** apiBase is read lazily -- PATHWAYS_CONFIG is injected after this bundle loads. */
-function apiBase(): string {
-    return window.PATHWAYS_CONFIG?.apiBase || '/api/plugins/pathways/geo/';
-}
 
 export function buildRefUrl(base: string, bbox: string, zoom: number): string {
     return base + 'structures/?format=json&bbox=' + bbox + '&zoom=' + zoom;
@@ -55,16 +34,6 @@ export function buildRefUrl(base: string, bbox: string, zoom: number): string {
 interface EndpointData {
     start?: GeoJSON.Geometry;
     end?: GeoJSON.Geometry;
-}
-
-function getEndpointData(fieldId: string): EndpointData | null {
-    const el = document.getElementById(fieldId + '-endpoints');
-    if (!el) return null;
-    try {
-        return JSON.parse(el.textContent || '') as EndpointData;
-    } catch {
-        return null;
-    }
 }
 
 /** Reference features the widget must not draw. */
@@ -102,7 +71,7 @@ export function readExclusions(container: HTMLElement): RefExclusions {
     const fieldId = container.dataset.fieldId;
     const excludeId = container.dataset.refExcludeId;
     return {
-        points: fieldId ? extractExcludePoints(getEndpointData(fieldId)) : [],
+        points: fieldId ? extractExcludePoints(readJsonScript<EndpointData>(fieldId + '-endpoints')) : [],
         ids: excludeId ? [excludeId] : [],
     };
 }
@@ -152,6 +121,7 @@ export function renderReferenceStructures(
             interactive: false,
             keyboard: false,
             opacity: 0.75,
+            snapIgnore: true,
         });
         const name = props.name as string | undefined;
         if (name && opts.zoom >= LABEL_ZOOM) {
@@ -192,7 +162,7 @@ export async function refreshReferenceLayer(
     _controller = controller;
 
     try {
-        const response = await fetch(buildRefUrl(apiBase(), bbox, zoom), {
+        const response = await fetch(buildRefUrl(geoApiBase(), bbox, zoom), {
             headers: { 'Accept': 'application/json' },
             signal: controller?.signal,
         });
@@ -258,16 +228,23 @@ interface FieldReadyDetail {
     map: L.Map;
 }
 
-document.addEventListener('pathways:field-ready', (e: Event) => {
-    const detail = (e as CustomEvent<FieldReadyDetail>).detail;
-    if (!detail) return;
-    const { map } = detail;
-
+export function wireReferenceLayer(map: L.Map): void {
     const container = map.getContainer();
-    const exclude = readExclusions(container);
+    let exclude = readExclusions(container);
 
     const group = L.layerGroup().addTo(map);
-    addToggleControl(map, () => { void refreshReferenceLayer(map, group, exclude); });
-    map.on('moveend', () => { void refreshReferenceLayer(map, group, exclude); });
-    void refreshReferenceLayer(map, group, exclude);
+    const refresh = (): void => { void refreshReferenceLayer(map, group, exclude); };
+    addToggleControl(map, refresh);
+    map.on('moveend', refresh);
+    // A structure chosen as Start/End gets a locked marker; step aside for it.
+    container.addEventListener('pathways:endpoints-changed', () => {
+        exclude = readExclusions(container);
+        refresh();
+    });
+    refresh();
+}
+
+document.addEventListener('pathways:field-ready', (e: Event) => {
+    const detail = (e as CustomEvent<FieldReadyDetail>).detail;
+    if (detail) wireReferenceLayer(detail.map);
 });

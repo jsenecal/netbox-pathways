@@ -11,15 +11,21 @@ reducing payload size at low zoom levels.
 """
 
 import hashlib
+import json
 import logging
+import math
 
 import django_filters
+from dcim.models import Location
 from django.contrib.gis.db.models import Collect
+from django.contrib.gis.db.models import GeometryField as GeometryModelField
 from django.contrib.gis.db.models.functions import Centroid, Length, SnapToGrid, Transform
-from django.contrib.gis.geos import Polygon
+from django.contrib.gis.geos import Point, Polygon
 from django.core.exceptions import FieldDoesNotExist
-from django.db.models import Case, CharField, Count, F, Max, OuterRef, Q, Subquery, Value, When
+from django.db.models import Case, CharField, Count, F, FloatField, Func, Max, OuterRef, Q, Subquery, Value, When
+from django.shortcuts import get_object_or_404
 from rest_framework import serializers as drf_serializers
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -28,8 +34,9 @@ from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .. import filtersets, models
+from ..attachment import anchor_geometry
 from ..choices import PathwayStatusChoices, StructureStatusChoices
-from ..geo import LEAFLET_SRID, get_srid
+from ..geo import LEAFLET_SRID, get_srid, to_leaflet
 from ..pathway_types import DRAWN_TYPES_ORDERED
 
 logger = logging.getLogger(__name__)
@@ -533,3 +540,133 @@ class MapInfoView(APIView):
         )
         response["ETag"] = etag
         return response
+
+
+# Farthest a drawn end may be from a structure and still pick it, in storage
+# SRID units like ENDPOINT_TOLERANCE. Keeps a click at low zoom from grabbing
+# a pole across the street, whatever radius the client asks for.
+PICK_MAX_RADIUS = 25.0
+# Two candidates whose distances differ by less than this are not told apart:
+# coincident plant (a pole and its riser) is common and a guess would set the
+# wrong end without the user noticing.
+PICK_AMBIGUITY_MARGIN = 1.0
+
+ANCHOR_REFERENCE_MODELS = {
+    "structure": models.Structure,
+    "location": Location,
+    "junction": models.ConduitJunction,
+}
+
+
+def _parse_near(value):
+    """A ``lon,lat`` WGS84 string as a Point in the storage SRID."""
+    try:
+        lon, lat = (float(v) for v in value.split(","))
+    except ValueError:
+        raise ValidationError({"near": "Expected 'lon,lat' in WGS84."}) from None
+    # NaN fails both comparisons, so it is rejected here too.
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        raise ValidationError({"near": "Coordinates are outside the WGS84 range."})
+    point = Point(lon, lat, srid=LEAFLET_SRID)
+    if get_srid() != LEAFLET_SRID:
+        point.transform(get_srid())
+    return point
+
+
+def _parse_radius(value):
+    """The pick radius, clamped to what a save accepts and what a pick may reach."""
+    try:
+        radius = float(value)
+    except (TypeError, ValueError):
+        raise ValidationError({"radius": "Expected a number."}) from None
+    if not (math.isfinite(radius) and radius >= 0):
+        raise ValidationError({"radius": "Expected a finite, non-negative number."})
+    return min(max(radius, models.ENDPOINT_TOLERANCE), PICK_MAX_RADIUS)
+
+
+class AnchorView(APIView):
+    """Where a pathway end lands: the geometry the map edit widget snaps to.
+
+    Two query forms, exactly one per request:
+
+    - by reference, ``?structure=<pk>``, ``?location=<pk>`` or
+      ``?junction=<pk>``: the anchor of an end naming that object, resolved
+      by the same rule a save applies;
+    - by point, ``?near=<lon>,<lat>&radius=<n>``: the structure a line end
+      drawn there picks, if exactly one stands out within the radius.
+
+    The answer is ``{"anchor": {...} | null, "ambiguous": bool}``. Object
+    permissions apply: an object the user may not view is not found, and a
+    structure the user may not view is never returned.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        params = request.query_params
+        references = [kind for kind in ANCHOR_REFERENCE_MODELS if kind in params]
+        by_point = "near" in params or "radius" in params
+        if len(references) + by_point != 1:
+            raise ValidationError("Give exactly one of structure, location, junction, or near with radius.")
+        if by_point:
+            if "near" not in params:
+                raise ValidationError({"near": "This parameter is required with radius."})
+            return self._by_point(request, _parse_near(params["near"]), _parse_radius(params.get("radius")))
+        return self._by_reference(request, references[0], params[references[0]])
+
+    def _structures(self, request):
+        return models.Structure.objects.restrict(request.user, "view")
+
+    def _by_reference(self, request, via, raw_pk):
+        try:
+            pk = int(raw_pk)
+        except ValueError:
+            raise ValidationError({via: "Expected a primary key."}) from None
+        named = get_object_or_404(ANCHOR_REFERENCE_MODELS[via].objects.restrict(request.user, "view"), pk=pk)
+        geom, kind, structure = anchor_geometry(**{"structure": None, "location": None, "junction": None, via: named})
+        # A location must not give away where a structure the user cannot
+        # view stands.
+        if (
+            via == "location"
+            and structure is not None
+            and not self._structures(request).filter(pk=structure.pk).exists()
+        ):
+            geom = None
+        if geom is None:
+            return self._response(None)
+        return self._response(_anchor_payload(geom, kind, via, structure or named))
+
+    def _by_point(self, request, point, radius):
+        distance = Func(
+            F("geometry"),
+            Value(point, output_field=GeometryModelField(srid=point.srid)),
+            function="ST_Distance",
+            output_field=FloatField(),
+        )
+        nearest = list(
+            self._structures(request)
+            .filter(geometry__dwithin=(point, radius))
+            .annotate(_pick_distance=distance)
+            .order_by("_pick_distance", "pk")[:2]
+        )
+        if not nearest:
+            return self._response(None)
+        if len(nearest) == 2 and nearest[1]._pick_distance - nearest[0]._pick_distance < PICK_AMBIGUITY_MARGIN:
+            return self._response(None, ambiguous=True)
+        return self._response(_anchor_payload(nearest[0].geometry, "structure", "structure", nearest[0]))
+
+    @staticmethod
+    def _response(anchor, ambiguous=False):
+        return Response({"anchor": anchor, "ambiguous": ambiguous})
+
+
+def _anchor_payload(geom, kind, via, named):
+    """One anchor as the widget reads it; `named` is the structure, or the junction."""
+    is_structure = kind == "structure"
+    return {
+        "kind": kind,
+        "via": via,
+        "name": named.name if is_structure else str(named),
+        "structure": {"id": named.pk, "name": named.name} if is_structure else None,
+        "geometry": json.loads(to_leaflet(geom).geojson),
+    }

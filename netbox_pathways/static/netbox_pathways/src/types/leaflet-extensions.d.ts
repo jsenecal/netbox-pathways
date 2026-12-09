@@ -6,6 +6,8 @@ import 'leaflet.markercluster';
 declare module 'leaflet' {
   interface MarkerOptions {
     _origIcon?: L.Icon | L.DivIcon;
+    /** Geoman: vertices being drawn or dragged never snap to this layer. */
+    snapIgnore?: boolean;
   }
 
   interface PathOptions {

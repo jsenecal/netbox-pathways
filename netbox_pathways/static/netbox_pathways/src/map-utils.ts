@@ -290,6 +290,25 @@ export function uiUrlFromApiUrl(url: string): string {
     return prefix + path.replace('/api/', '/') + rest.slice(path.length);
 }
 
+/**
+ * Base URL of the plugin's GeoJSON API. Read lazily: on form pages
+ * PATHWAYS_CONFIG is injected after the widget bundles load.
+ */
+export function geoApiBase(): string {
+    return window.PATHWAYS_CONFIG?.apiBase || '/api/plugins/pathways/geo/';
+}
+
+/** Parse a `<script type="application/json">` element by id; null when absent or invalid. */
+export function readJsonScript<T>(id: string): T | null {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    try {
+        return JSON.parse(el.textContent || '') as T;
+    } catch {
+        return null;
+    }
+}
+
 export function getCookie(name: string): string | null {
     const value = '; ' + document.cookie;
     const parts = value.split('; ' + name + '=');

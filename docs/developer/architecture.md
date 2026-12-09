@@ -181,6 +181,7 @@ Read-only GeoJSON FeatureCollections at `/api/plugins/pathways/geo/`:
 - `geo/pathways/` -- LineString features for every pathway type; `?pathway_type=` selects a type and `?containers=true` keeps only what the map draws
 - `geo/circuits/` -- Circuit geometries
 - `geo/info/` -- Per-layer feature counts for map gating
+- `geo/anchor/` -- Where a pathway end lands (not a FeatureCollection): by reference (`?structure=`, `?location=`, `?junction=`) or the structure under a point (`?near=&radius=`); used by the map edit widget
 - `geo/external/<layer_name>/` -- External plugin layers (reference mode)
 
 ### Traversal Endpoints
