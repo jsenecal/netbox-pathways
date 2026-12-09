@@ -1047,7 +1047,7 @@ class PlannedRouteForm(NetBoxModelForm):
 
     fieldsets = (
         FieldSet("name", "status", "tenant", name="Planned Route"),
-        FieldSet("start_structure", "start_location", "end_structure", "end_location", name="Endpoints"),
+        FieldSet(*_ENDPOINT_FIELDS, name="Endpoints"),
         FieldSet("cable", name="Assignment"),
         FieldSet("tags", name="Details"),
     )
@@ -1057,10 +1057,7 @@ class PlannedRouteForm(NetBoxModelForm):
         fields = [
             "name",
             "status",
-            "start_structure",
-            "start_location",
-            "end_structure",
-            "end_location",
+            *_ENDPOINT_FIELDS,
             "tenant",
             "cable",
             "comments",

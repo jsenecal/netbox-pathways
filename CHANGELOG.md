@@ -47,6 +47,7 @@ migrations on a 0.4.x database.
 - `import_geodata` imports features again on Django 6; every row failed with "property 'coord_dim' of 'LineString' object has no setter".
 - The "Show on Map" button selects the drawn container a pathway runs in, and is hidden when nothing is drawn for it (a tray, or a conduit in a raceway).
 - Planned routes and route-planner results draw a pathway without geometry of its own (an innerduct) along its container instead of leaving it off the map.
+- The Planned Route edit form lists its endpoints in the same order as the pathway edit form: start structure, end structure, start location, end location (#197).
 
 ### Upgrading
 
