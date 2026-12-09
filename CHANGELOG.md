@@ -10,13 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 This is a breaking release. Read **Upgrading** below before running the
 migrations on a 0.4.x database.
 
-### Added
+### Removed
 
-- Every pathway type, including submarine, cable tray and raceway, can be created and edited from the UI, and the navigation menu has a quick link per type that opens the list or the add form preset with `?pathway_type=` (#172).
-- Submarine pathways get a map layer, color, dash pattern and `/info` count.
-- Pathway filters `parent_id`, `ancestor_id` (everything inside a pathway, at any depth) and `descendant_id` (every pathway containing it), plus a filter for every type-specific field.
-- `?containers=true` on `geo/pathways/` keeps only what the map draws; `?q=` there also matches a container through a matching descendant and reports it in `search_match`.
-- Branching support: a netbox-branching resolver for the cable-segment lashing table, map extents computed on the connection the router picks (so branch-only data counts), and a SRID system check scoped to the current schema (#103). The plugin devcontainer installs netbox-branching for manual testing.
+- The per-type pathway models `ConduitBank`, `Conduit`, `AerialSpan`, `DirectBuried` and `Innerduct` (multi-table inheritance children of `Pathway`). Every pathway is now one row of the single `Pathway` model (#103, #177).
+- The per-type UI URLs `/plugins/pathways/conduit-banks/`, `/conduits/`, `/aerial-spans/`, `/direct-buried/` and `/innerducts/`, with no redirects (#172).
+- The per-type REST endpoints `/api/plugins/pathways/conduit-banks/`, `conduits/`, `aerial-spans/`, `direct-buried/` and `innerducts/`, and the per-type GeoJSON endpoints `geo/conduit-banks/`, `geo/conduits/`, `geo/aerial-spans/` and `geo/direct-buried/`, with no aliases (#177).
+- The per-type GraphQL queries (`conduit`, `conduit_list`, `conduit_bank`, ...), filtersets and filter forms; one `pathway` type and filter remain.
+- The `conduit_bank` and `parent_conduit` fields (replaced by `parent`) and `bank_position` (replaced by `position`), with no compatibility aliases on the model or the API.
+- The `microduct` pathway type. A microduct is an innerduct (distinguished by `size`); a stand-alone microduct bundle is a direct buried pathway with innerduct children. Existing microduct rows are deleted by the upgrade.
 
 ### Changed
 
@@ -34,7 +35,7 @@ migrations on a 0.4.x database.
 - An end drawn inside a building footprint on a side that names a location (an indoor end) is left in place by the map editor instead of being moved onto the outline.
 - Vertices being drawn or dragged in the map widget no longer stick to the nearby-structures reference markers; only a line's two ends attach to a structure.
 
-### Removed
+### Added
 
 - Every pathway type, including submarine, cable tray and raceway, can be created and edited from the UI, and the navigation menu has a quick link per type that opens the list or the add form preset with `?pathway_type=` (#172).
 - Submarine pathways get a map layer, color, dash pattern and `/info` count.
@@ -44,13 +45,6 @@ migrations on a 0.4.x database.
 - `geo/anchor/` REST endpoint: where a pathway end lands, by reference (`?structure=`, `?location=`, `?junction=`) or the structure under a point (`?near=<lon>,<lat>&radius=`). Read-only; object view permissions apply.
 - `?containers=true` on `geo/pathways/` keeps only what the map draws; `?q=` there also matches a container through a matching descendant and reports it in `search_match`.
 - Branching support: a netbox-branching resolver for the cable-segment lashing table, map extents computed on the connection the router picks (so branch-only data counts), and a SRID system check scoped to the current schema (#103). The plugin devcontainer installs netbox-branching for manual testing.
-
-- The per-type pathway models `ConduitBank`, `Conduit`, `AerialSpan`, `DirectBuried` and `Innerduct` (multi-table inheritance children of `Pathway`). Every pathway is now one row of the single `Pathway` model (#103, #177).
-- The per-type UI URLs `/plugins/pathways/conduit-banks/`, `/conduits/`, `/aerial-spans/`, `/direct-buried/` and `/innerducts/`, with no redirects (#172).
-- The per-type REST endpoints `/api/plugins/pathways/conduit-banks/`, `conduits/`, `aerial-spans/`, `direct-buried/` and `innerducts/`, and the per-type GeoJSON endpoints `geo/conduit-banks/`, `geo/conduits/`, `geo/aerial-spans/` and `geo/direct-buried/`, with no aliases (#177).
-- The per-type GraphQL queries (`conduit`, `conduit_list`, `conduit_bank`, ...), filtersets and filter forms; one `pathway` type and filter remain.
-- The `conduit_bank` and `parent_conduit` fields (replaced by `parent`) and `bank_position` (replaced by `position`), with no compatibility aliases on the model or the API.
-- The `microduct` pathway type. A microduct is an innerduct (distinguished by `size`); a stand-alone microduct bundle is a direct buried pathway with innerduct children. Existing microduct rows are deleted by the upgrade.
 
 ### Fixed
 
@@ -63,7 +57,6 @@ migrations on a 0.4.x database.
 - Related-object links in the map sidebar's Details section (Site, Location, Tenant, Installed by, Cable, Circuit) open the object's page in the web UI instead of its REST API endpoint (#201). The same applies to related objects shown by external map layers.
 - The geometry map appears in "Quick add" popups (for example Quick add on a pathway's start structure) instead of an empty box, and is redrawn to the popup's size once it opens (#198).
 - The pathway form's map shows and snaps to a selected conduit junction, as the documentation already described; only structures and locations were handled (#200).
-
 - A form opened through "Quick add" no longer shows quick-add buttons of its own. NetBox has a single quick-add popup, so clicking one replaced the form and discarded what had been typed; the object selector remains available there (#198).
 
 ### Upgrading
