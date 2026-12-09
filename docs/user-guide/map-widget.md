@@ -82,7 +82,10 @@ the Start or End structure and the vertex lands exactly on it:
   end will attach to. The widget says so once when it is off.
 - "On a structure" means within 20 pixels on screen, and never farther
   than 25 metres or closer than the 1 metre a save accepts anyway;
-  inside a building footprint always counts.
+  inside a building footprint always counts. The server measures in
+  the units of the storage SRID, so these distances assume a projected,
+  metre-based one (see
+  [Snapping And Tolerance](#snapping-and-tolerance)).
 - When two structures are about equally close (a pole and its riser at
   the same spot), nothing is picked and a notice asks you to choose in
   the field.
@@ -107,7 +110,8 @@ exceptions:
   the building itself the end lands on the outline.)
 - An aerial span is always the straight line between its two structures:
   once both are known the line is redrawn between them whatever was
-  drawn.
+  drawn. An end the map filled still follows a drag: drop it on another
+  structure and the span is redrawn to that one.
 
 Lines are not reversed for you: if you draw from the end structure to
 the start structure, both ends report that they are far from their

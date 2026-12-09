@@ -257,6 +257,11 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
 
   const injected = readJsonScript<EndpointData>(fieldId + '-endpoints') || {};
   const straight = !!injected.straight;
+  const injectedAnchor = (side: Side): Anchor => ({
+    geometry: injected[side] as GeoJSON.Geometry,
+    name: injected[`${side}_name`],
+    via: injected[`${side}_via`],
+  });
   const blank = (): SideState => ({ ref: null, anchor: null, layer: null, mapFilled: false, lookup: null });
   const sides: Record<Side, SideState> = { start: blank(), end: blank() };
 
@@ -314,17 +319,29 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
 
   // The nearby-structures layer reads the payload to leave out structures
   // that now carry a locked marker.
-  let published: string | null = null;
-  function publish(): void {
+  function payload(of: (side: Side) => { anchor: Anchor | null; ref: string | null }): EndpointData {
     const data: EndpointData = straight ? { straight } : {};
     for (const side of SIDES) {
-      const { anchor, ref } = sides[side];
+      const { anchor, ref } = of(side);
       if (!anchor) continue;
       data[side] = anchor.geometry;
       data[`${side}_name`] = anchor.name;
       data[`${side}_via`] = anchor.via;
       data[`${side}_ref`] = ref ?? undefined;
     }
+    return data;
+  }
+  // What the server injected is already there to read: a form that loads
+  // with the same endpoints announces nothing.
+  let published = JSON.stringify(payload((side) => ({
+    anchor: injected[side] ? injectedAnchor(side) : null,
+    ref: injected[`${side}_ref`] ?? null,
+  })));
+  // Off until both sides have been read from the form.
+  let ready = false;
+  function publish(): void {
+    if (!ready) return;
+    const data = payload((side) => sides[side]);
     const json = JSON.stringify(data);
     if (json === published) return;
     published = json;
@@ -345,7 +362,11 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
   function snap(): void {
     const polyline = line();
     if (!polyline) return;
-    const anchors: Anchors = { start: sides.start.anchor, end: sides.end.anchor };
+    // An end being picked again is left where it was dragged: its old
+    // anchor is about to be replaced, and a straight line must not collapse
+    // back onto it before the answer is in.
+    const settled = (side: Side): Anchor | null => (sides[side].lookup ? null : sides[side].anchor);
+    const anchors: Anchors = { start: settled('start'), end: settled('end') };
     if (!anchors.start && !anchors.end) return;
     const drawn = lineCoords(polyline);
     const fitted = fitPath(drawn, anchors, straight, measure);
@@ -357,12 +378,10 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
       if (input) input.value = JSON.stringify((polyline as any).toGeoJSON().geometry);
     }
 
-    if (straight && anchors.start && anchors.end) return;
     for (const side of SIDES) {
-      const { anchor, lookup } = sides[side];
+      const anchor = anchors[side];
       const end = endOf(fitted, side);
-      // A side being picked again is about to change; its answer reports.
-      if (!anchor || lookup || endFate(anchor, end, measure) !== 'hold') continue;
+      if (!anchor || endFate(anchor, end, measure) !== 'hold') continue;
       const target = getSnapTarget(anchor.geometry, end) as LatLngTuple;
       const onto = anchor.via === 'junction' ? 'junction' : 'structure';
       say(
@@ -401,7 +420,7 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
     state.ref = ref;
     const known = ref !== null && ref === injected[`${side}_ref`] ? injected[side] : undefined;
     if (ref === null || known) {
-      setAnchor(side, known ? { geometry: known, name: injected[`${side}_name`], via: injected[`${side}_via`] } : null);
+      setAnchor(side, known ? injectedAnchor(side) : null);
       anchorsChanged();
       return;
     }
@@ -533,6 +552,8 @@ export function wireEndpoints(detail: FieldReadyDetail): void {
     // anchors are all there is.
     resolve(side, hasSelects ? currentRef(side) : injected[`${side}_ref`] ?? null);
   }
+  ready = true;
+  publish();
 
   map.on('pm:create', lineChanged);
 

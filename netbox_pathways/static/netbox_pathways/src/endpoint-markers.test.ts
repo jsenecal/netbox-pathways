@@ -137,14 +137,27 @@ describe('wireEndpoints', () => {
     const SCALE = 1000;
     const flat = (a: any, b: any) => Math.hypot(a.lat - b.lat, a.lng - b.lng) * SCALE;
 
-    function setUp(opts: { selected?: Record<string, string>; injected?: object; line?: [number, number][] } = {}) {
+    interface SetUp {
+        selected?: Record<string, string>;
+        injected?: object;
+        line?: [number, number][];
+        /** Form prefix, as in NetBox's quick-add modal. */
+        prefix?: string;
+        zoom?: number;
+    }
+
+    function setUp(opts: SetUp = {}) {
+        const prefix = opts.prefix || '';
         const select = (name: string) =>
             `<select id="id_${name}"><option value=""></option><option value="5">P-5</option></select>`;
+        const names = ['start_structure', 'end_structure', 'start_location', 'end_location', 'parent'];
         document.body.innerHTML =
-            ['start_structure', 'end_structure', 'start_location', 'end_location', 'parent'].map(select).join('') +
-            '<div id="map" data-field-id="id_geometry"></div><input id="id_geometry">' +
+            names.map((name) => select(prefix + name)).join('') +
+            // Under a prefix, the page's own (bare) fields are still there.
+            (prefix ? names.map(select).join('') : '') +
+            `<div id="map" data-field-id="id_${prefix}geometry"></div><input id="id_${prefix}geometry">` +
             (opts.injected
-                ? `<script type="application/json" id="id_geometry-endpoints">${JSON.stringify(opts.injected)}</script>`
+                ? `<script type="application/json" id="id_${prefix}geometry-endpoints">${JSON.stringify(opts.injected)}</script>`
                 : '');
         for (const [name, value] of Object.entries(opts.selected || {})) field(name).value = value;
 
@@ -153,7 +166,7 @@ describe('wireEndpoints', () => {
         const map = {
             getContainer: () => container,
             on: (event: string, fn: () => void) => { handlers[event] = fn; },
-            getZoom: () => 18,
+            getZoom: () => opts.zoom ?? 18,
             removeLayer: vi.fn(),
             latLngToContainerPoint: (ll: any) => ({ distanceTo: (other: any) => flat(ll, other.ll), ll }),
             distance: flat,
@@ -204,6 +217,12 @@ describe('wireEndpoints', () => {
         };
     }
     const NOTHING = { anchor: null, ambiguous: false };
+    const nearRequests = (fetchFn: ReturnType<typeof vi.fn>) =>
+        fetchFn.mock.calls.filter(([url]) => url.includes('near=')).length;
+    const choose = (name: string, value: string) => {
+        field(name).value = value;
+        field(name).dispatchEvent(new Event('change'));
+    };
 
     /** Answer anchor requests by the first matching URL fragment; nothing otherwise. */
     function serve(answers: Record<string, object>) {
@@ -215,14 +234,25 @@ describe('wireEndpoints', () => {
         return fn;
     }
 
+    /** Hold every anchor request until the test answers it, in any order. */
+    function serveLater() {
+        const pending: { url: string; answer: (body: object) => void }[] = [];
+        const fn = vi.fn((url: string) => new Promise((resolve) => {
+            pending.push({ url, answer: (body) => resolve({ ok: true, json: async () => body }) });
+        }));
+        (globalThis as any).fetch = fn;
+        return { fetchFn: fn, pending };
+    }
+    /** Let answered requests reach the widget. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
     it('shows the structure chosen in a dropdown and tells the reference layer', async () => {
         const fetchFn = serve({ 'anchor/?structure=5': anchor(5, 2, 1) });
         const { container, map } = setUp();
         const changed = vi.fn();
         container.addEventListener('pathways:endpoints-changed', changed);
 
-        field('start_structure').value = '5';
-        field('start_structure').dispatchEvent(new Event('change'));
+        choose('start_structure', '5');
 
         await vi.waitFor(() => expect(L.circleMarker).toHaveBeenCalledWith([1, 2], expect.anything()));
         expect(fetchFn).toHaveBeenCalledTimes(1);
@@ -329,5 +359,134 @@ describe('wireEndpoints', () => {
         ));
         expect(showInfo).toHaveBeenCalledTimes(1);
         expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('announces nothing when a form loads with the endpoints the server injected', () => {
+        serve({});
+        const changed = vi.fn();
+        document.addEventListener('pathways:endpoints-changed', changed);
+        const input = () => document.getElementById('id_geometry') as HTMLInputElement;
+
+        setUp({
+            selected: { start_structure: '5', end_location: '5' },
+            injected: {
+                start: { type: 'Point', coordinates: [0, 0] }, start_name: 'P-5', start_ref: 'structure:5', start_via: 'structure',
+                end: { type: 'Point', coordinates: [1, 1] }, end_name: 'Vault', end_ref: 'location:5', end_via: 'location',
+            },
+            line: [[0, 0], [0.5, 0.2], [1, 1]],
+        });
+
+        document.removeEventListener('pathways:endpoints-changed', changed);
+        expect(changed).not.toHaveBeenCalled();
+        // A line nobody touched is submitted as it was loaded, not re-serialized.
+        expect(input().value).toBe('');
+    });
+
+    it('fills the selects of its own form when the form has a prefix', async () => {
+        serve({ 'near=0.005,0.005': anchor(7, 0, 0) });
+        const { draw } = setUp({ prefix: 'quickadd-' });
+
+        draw([[0.005, 0.005], [1, 1]]);
+
+        await vi.waitFor(() => expect(field('quickadd-start_structure').value).toBe('7'));
+        expect(field('start_structure').value).toBe('');
+    });
+
+    it('drops a pick answer that arrives after the line has moved', async () => {
+        const { fetchFn, pending } = serveLater();
+        const { draw } = setUp();
+        draw([[0.005, 0.005], [1, 1]]);
+        // A parent chosen meanwhile stops further picks, so nothing supersedes
+        // the requests already on their way.
+        field('parent').value = '5';
+        draw([[0.5, 0.5], [1, 1]]);
+        expect(nearRequests(fetchFn)).toBe(2);
+
+        pending.find(({ url }) => url.includes('near=0.005,0.005'))!.answer(anchor(7, 0, 0));
+        await settle();
+
+        expect(field('start_structure').value).toBe('');
+        expect(L.circleMarker).not.toHaveBeenCalled();
+    });
+
+    it('shows the latest choice when an older anchor answer arrives last', async () => {
+        const { pending } = serveLater();
+        setUp();
+        field('start_structure').add(new Option('P-6', '6'));
+        choose('start_structure', '5');
+        choose('start_structure', '6');
+
+        pending.find(({ url }) => url.includes('structure=6'))!.answer(anchor(6, 6, 6));
+        pending.find(({ url }) => url.includes('structure=5'))!.answer(anchor(5, 2, 1));
+        await settle();
+
+        expect(published()).toMatchObject({ start_ref: 'structure:6', start_name: 'P-6' });
+        expect(L.circleMarker).toHaveBeenCalledTimes(1);
+    });
+
+    it('picks nothing while a parent is selected', () => {
+        const fetchFn = serve({});
+        const { draw, showInfo } = setUp({ selected: { parent: '5' } });
+
+        draw([[0.005, 0.005], [1, 1]]);
+
+        expect(fetchFn).not.toHaveBeenCalled();
+        expect(showInfo).not.toHaveBeenCalled();
+    });
+
+    it('picks nothing below the zoom the nearby structures appear at, and says to zoom in', async () => {
+        const fetchFn = serve({});
+        const { draw, showInfo } = setUp({ zoom: 12 });
+
+        draw([[0.005, 0.005], [1, 1]]);
+
+        await vi.waitFor(() => expect(showInfo).toHaveBeenCalledWith('Zoom in to set Start/End from the map.'));
+        expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it('stops following the line once a picked side is changed by hand', async () => {
+        const fetchFn = serve({ 'near=0.005,0.005': anchor(7, 0, 0), 'anchor/?structure=5': anchor(5, 0, 0) });
+        const { draw } = setUp();
+        draw([[0.005, 0.005], [1, 1]]);
+        await vi.waitFor(() => expect(field('start_structure').value).toBe('7'));
+
+        choose('start_structure', '5');
+        await vi.waitFor(() => expect(published().start_ref).toBe('structure:5'));
+        draw([[0.5, 0.5], [1, 1]]);
+        await settle();
+
+        expect(field('start_structure').value).toBe('5');
+        // One for each empty side of the first draw; none for the side now chosen by hand.
+        expect(nearRequests(fetchFn)).toBe(3);
+    });
+
+    it('moves a picked end of a straight span to the structure it is dragged onto', async () => {
+        const fetchFn = serve({
+            'near=0,0': anchor(7, 0, 0), 'near=1,1': anchor(8, 1, 1), 'near=2,2': anchor(9, 2, 2),
+        });
+        const { draw, ends } = setUp({ injected: { straight: true } });
+        draw([[0, 0], [1, 1]]);
+        await vi.waitFor(() => expect(field('end_structure').value).toBe('8'));
+
+        draw([[0, 0], [2, 2]]);
+
+        await vi.waitFor(() => expect(field('end_structure').value).toBe('9'));
+        expect(field('start_structure').value).toBe('7');
+        expect(ends()).toEqual([[0, 0], [2, 2]]);
+        expect(nearRequests(fetchFn)).toBe(3);
+    });
+
+    it('puts a straight span back on its supports when a dragged end finds no structure to answer', async () => {
+        serve({ 'near=0,0': anchor(7, 0, 0), 'near=1,1': anchor(8, 1, 1) });
+        const { draw, ends } = setUp({ injected: { straight: true } });
+        draw([[0, 0], [1, 1]]);
+        await vi.waitFor(() => expect(field('end_structure').value).toBe('8'));
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: false }));
+
+        draw([[0, 0], [2, 2]]);
+        await settle();
+
+        expect(field('end_structure').value).toBe('8');
+        expect(ends()).toEqual([[0, 0], [1, 1]]);
     });
 });
