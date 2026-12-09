@@ -198,6 +198,22 @@ export function bindModalScrollbarGutter(modal: HTMLElement): void {
 // ---------------------------------------------------------------------------
 
 /**
+ * Keep a map drawn to the size of its container.
+ *
+ * Leaflet sizes its panes once, from whatever the container measured at
+ * init. That is often not the final size: a detail-page column is still
+ * settling, and a form swapped into a modal is measured while the modal is
+ * hidden, as an empty box. Re-measure whenever the box actually changes,
+ * which also covers window resizes.
+ */
+export function keepMapSized(map: L.Map, container: HTMLElement): void {
+    if (typeof ResizeObserver === 'undefined') return;
+    new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+    }).observe(container);
+}
+
+/**
  * Representative point for any layer type.
  *
  * Markers answer getLatLng(); paths (polylines, and the polygon a Structure

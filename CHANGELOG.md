@@ -49,6 +49,8 @@ migrations on a 0.4.x database.
 - Planned routes and route-planner results draw a pathway without geometry of its own (an innerduct) along its container instead of leaving it off the map.
 - The Planned Route edit form lists its endpoints in the same order as the pathway edit form: start structure, end structure, start location, end location (#197).
 - Related-object links in the map sidebar's Details section (Site, Location, Tenant, Installed by, Cable, Circuit) open the object's page in the web UI instead of its REST API endpoint (#201). The same applies to related objects shown by external map layers.
+- The geometry map appears in "Quick add" popups (for example Quick add on a pathway's start structure) instead of an empty box, and is redrawn to the popup's size once it opens (#198).
+- A form opened through "Quick add" no longer shows quick-add buttons of its own. NetBox has a single quick-add popup, so clicking one replaced the form and discarded what had been typed; the object selector remains available there (#198).
 
 ### Upgrading
 
