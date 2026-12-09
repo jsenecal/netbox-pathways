@@ -9,7 +9,7 @@ import type { FeatureEntry, FeatureType, DetailFieldDef, ResolvedValue, ServerSe
 import { NATIVE_TYPES } from './types/features';
 import { getLayerConfig } from './external-layers';
 import { StatusPrefs } from './status-prefs';
-import { setLayerDimmed } from './map-utils';
+import { setLayerDimmed, uiUrlFromApiUrl } from './map-utils';
 
 // ---------------------------------------------------------------------------
 // Module-level helpers imported from the outer scope at init time
@@ -444,7 +444,10 @@ function _resolveValue(val: unknown): ResolvedValue | null {
     if (typeof val === 'object' && val !== null) {
         const fk = val as { id?: number; url?: string; display_url?: string; display?: string; name?: string };
         if (fk.display || fk.name || fk.id !== undefined) {
-            return { text: fk.display || fk.name || String(fk.id), url: fk.display_url || fk.url || null };
+            // Core NetBox brief serializers carry no display_url, only the
+            // REST url; link to the page, never to the JSON endpoint.
+            const url = fk.display_url || (fk.url ? uiUrlFromApiUrl(fk.url) : null);
+            return { text: fk.display || fk.name || String(fk.id), url: url };
         }
     }
 

@@ -2,7 +2,7 @@
  * Tests for the map-utils module.
  *
  * Covers pure utility functions (titleCase, esc, haversine, debounce,
- * getCookie, bboxParam) and the color/shape/icon constants and factories.
+ * getCookie, bboxParam, uiUrlFromApiUrl) and the color/shape/icon constants and factories.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -23,6 +23,7 @@ import {
     layerCenter,
     setLayerDimmed,
     featureAnchor,
+    uiUrlFromApiUrl,
 } from './map-utils';
 
 // ---------------------------------------------------------------------------
@@ -94,6 +95,36 @@ describe('titleCase', () => {
 
     it('capitalizes first letter of each word after underscore replacement', () => {
         expect(titleCase('direct_buried')).toBe('Direct Buried');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// uiUrlFromApiUrl
+// ---------------------------------------------------------------------------
+
+describe('uiUrlFromApiUrl', () => {
+    it.each([
+        ['http://host/api/dcim/sites/1/', 'http://host/dcim/sites/1/'],
+        ['/api/plugins/pathways/structures/3/', '/plugins/pathways/structures/3/'],
+        ['/netbox/api/dcim/sites/1/', '/netbox/dcim/sites/1/'],
+        ['https://host:8443/netbox/api/tenancy/tenants/2/', 'https://host:8443/netbox/tenancy/tenants/2/'],
+    ])('maps %s to %s', (apiUrl, uiUrl) => {
+        expect(uiUrlFromApiUrl(apiUrl)).toBe(uiUrl);
+    });
+
+    it('removes only the first api segment of the path', () => {
+        expect(uiUrlFromApiUrl('/api/plugins/x/api/1/')).toBe('/plugins/x/api/1/');
+    });
+
+    it('ignores an api segment in the host, query string or fragment', () => {
+        expect(uiUrlFromApiUrl('http://api/dcim/sites/1/')).toBe('http://api/dcim/sites/1/');
+        expect(uiUrlFromApiUrl('/dcim/sites/?next=/api/x/')).toBe('/dcim/sites/?next=/api/x/');
+        expect(uiUrlFromApiUrl('/dcim/sites/1/#/api/x/')).toBe('/dcim/sites/1/#/api/x/');
+    });
+
+    it('returns a URL without an api segment unchanged', () => {
+        expect(uiUrlFromApiUrl('/dcim/sites/1/')).toBe('/dcim/sites/1/');
+        expect(uiUrlFromApiUrl('http://host/apiary/1/')).toBe('http://host/apiary/1/');
     });
 });
 
