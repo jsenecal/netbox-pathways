@@ -13,7 +13,7 @@ import pytest
 from dcim.models import Location, Site
 
 from netbox_pathways.attachment import anchor_geometry, resolve_anchor
-from netbox_pathways.models import ConduitJunction, SiteGeometry
+from netbox_pathways.models import ConduitJunction, Pathway, SiteGeometry
 from tests.helpers import make_building, make_conduit, make_pole
 
 
@@ -87,9 +87,12 @@ def test_anchor_geometry_of_a_junction_is_its_point_on_the_trunk(junction):
     assert (geom.coords, kind, structure) == ((1150.0, 0.0), "junction", None)
 
 
-def test_anchor_geometry_ignores_a_junction_it_is_not_given(junction):
-    """Pathway.anchor_geometry withholds the junction for types that cannot hang from one."""
-    assert anchor_geometry(None, None) == (None, None, None)
+def test_only_a_type_that_can_hang_from_a_junction_anchors_to_it(junction):
+    """A junction left on a pathway whose type was changed away from conduit is not an anchor."""
+    geom, kind, structure = Pathway(pathway_type="conduit", start_junction=junction).anchor_details("start")
+    assert (geom.coords, kind, structure) == ((1150.0, 0.0), "junction", None)
+
+    assert Pathway(pathway_type="direct_buried", start_junction=junction).anchor_details("start") == (None, None, None)
 
 
 def test_anchor_geometry_of_an_unattached_location_is_empty(db):

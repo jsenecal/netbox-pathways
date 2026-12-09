@@ -192,7 +192,7 @@ class TestAnchorByPoint:
 
         body = self.pick(client, 100, 100, 10)
 
-        assert body == {**body, "ambiguous": False}
+        assert body["ambiguous"] is False
         assert body["anchor"]["structure"]["id"] == mine.pk
 
     @pytest.mark.parametrize(
