@@ -1,12 +1,14 @@
 """Tests for PathwayEndpointFormMixin.clean -- form-side auto-path generation."""
 
+import json
+
 import pytest
 from dcim.models import Location, Site
 from django.contrib.gis.geos import LineString, Point, Polygon
 
 from netbox_pathways.forms import PathwayForm
 from netbox_pathways.geo import get_srid, to_leaflet
-from netbox_pathways.models import Pathway, Structure
+from netbox_pathways.models import ConduitJunction, Pathway, Structure
 
 SRID = get_srid()
 
@@ -188,3 +190,56 @@ class TestInjectEndpointGeometry:
         data = form.fields["geometry"].widget.endpoint_geojson
         assert data["start_name"] == "Vault-9"
         assert "end" not in data
+
+    def test_each_side_carries_the_reference_it_was_resolved_from(self):
+        """The widget compares the reference with what the selects hold, to know
+        which sides it must look up itself."""
+        site = Site.objects.create(name="Ref-Site", slug="ref-site")
+        loc = Location.objects.create(name="Ref-Loc", slug="ref-loc", site=site)
+        Structure.objects.create(name="Vault-R", geometry=Point(0, 0, srid=SRID), location=loc)
+        pole = _make_structure("Pole-R", Point(10, 0, srid=SRID))
+        conduit = Pathway(
+            pathway_type="conduit",
+            start_location=loc,
+            end_structure=pole,
+            geometry=LineString((0, 0), (10, 0), srid=SRID),
+        )
+
+        data = PathwayForm(instance=conduit).fields["geometry"].widget.endpoint_geojson
+
+        assert (data["start_ref"], data["start_via"], data["start_name"]) == (
+            f"location:{loc.pk}",
+            "location",
+            "Vault-R",
+        )
+        assert (data["end_ref"], data["end_via"]) == (f"structure:{pole.pk}", "structure")
+
+    def test_saved_junction_end_is_injected(self):
+        """The editor snaps a branch to its junction, as the user guide says:
+        the junction's point on the trunk must reach the widget."""
+        west = _make_structure("JI-W", Point(0, 0, srid=SRID))
+        east = _make_structure("JI-E", Point(300, 0, srid=SRID))
+        north = _make_structure("JI-N", Point(150, 100, srid=SRID))
+        trunk = Pathway.objects.create(
+            pathway_type="conduit",
+            geometry=LineString((0, 0), (300, 0), srid=SRID),
+            start_structure=west,
+            end_structure=east,
+        )
+        branch = Pathway.objects.create(
+            pathway_type="conduit", geometry=LineString((150, 0), (150, 100), srid=SRID), end_structure=north
+        )
+        junction = ConduitJunction.objects.create(
+            trunk_conduit=trunk, branch_conduit=branch, towards_structure=east, position_on_trunk=0.5, label="J-1"
+        )
+        branch.start_junction = junction
+        branch.save()
+
+        data = PathwayForm(instance=branch).fields["geometry"].widget.endpoint_geojson
+
+        assert data["start"] == json.loads(to_leaflet(Point(150, 0, srid=SRID)).geojson)
+        assert (data["start_ref"], data["start_via"], data["start_name"]) == (
+            f"junction:{junction.pk}",
+            "junction",
+            "J-1",
+        )

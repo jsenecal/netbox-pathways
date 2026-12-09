@@ -243,7 +243,12 @@ class PathwayEndpointFormMixin(PathwayGeometryFallbackMixin):
         self._inject_endpoint_geometry()
 
     def _inject_endpoint_geometry(self):
-        """Serialize anchor structure geometry (and names, for labels) into the widget.
+        """Serialize each saved end's anchor into the widget.
+
+        Per side: the geometry the end lands on (a structure, or a junction's
+        point on its trunk), its name for the label, and the reference it was
+        resolved from (`structure:12`, `location:7`, `junction:3`) so the
+        widget can tell whether the selects still name the same thing.
 
         Types that derive straight geometry (aerial spans) also ask the widget
         for straight mode, even before any endpoint is chosen.
@@ -254,11 +259,19 @@ class PathwayEndpointFormMixin(PathwayGeometryFallbackMixin):
         if self._derives_geometry():
             endpoint_data["straight"] = True
         for side in ("start", "end"):
-            structure = self.instance.anchor_structure(side)
-            if structure and structure.geometry:
-                geom_4326 = to_leaflet(structure.geometry)
-                endpoint_data[side] = json.loads(geom_4326.geojson)
-                endpoint_data[f"{side}_name"] = structure.name
+            geom, kind, structure = self.instance.anchor_details(side)
+            if geom is None:
+                continue
+            if kind == "junction":
+                via = "junction"
+            else:
+                via = "structure" if getattr(self.instance, f"{side}_structure_id") else "location"
+            endpoint_data[side] = json.loads(to_leaflet(geom).geojson)
+            endpoint_data[f"{side}_name"] = (
+                structure.name if structure else str(getattr(self.instance, f"{side}_junction"))
+            )
+            endpoint_data[f"{side}_ref"] = f"{via}:{getattr(self.instance, f'{side}_{via}_id')}"
+            endpoint_data[f"{side}_via"] = via
         widget = self.fields["geometry"].widget
         widget.endpoint_geojson = endpoint_data if endpoint_data else None
 

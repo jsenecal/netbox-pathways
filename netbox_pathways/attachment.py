@@ -46,6 +46,24 @@ def resolve_anchor(structure, location):
     return site_geometry.structure if site_geometry else None
 
 
+def anchor_geometry(structure, location, junction=None):
+    """Where an end naming these lands: `(geometry, kind, structure)`.
+
+    `kind` is "structure" when the end attaches to a structure (the one
+    named, or the one enclosing the location; returned third), "junction"
+    when it hangs from a junction's point on its trunk conduit, and None
+    when nothing resolves to a geometry. Pass `junction` only for an end
+    that may hang from one.
+    """
+    anchor = resolve_anchor(structure, location)
+    if anchor is not None and anchor.geometry is not None:
+        return anchor.geometry, "structure", anchor
+    junction_geom = junction.derived_geometry if junction is not None else None
+    if junction_geom is not None:
+        return junction_geom, "junction", None
+    return None, None, None
+
+
 def refresh_anchors(pathways):
     """Recompute stored anchors for `pathways`; write only rows that changed.
 
