@@ -10,6 +10,7 @@ Read-only GeoJSON endpoints for GIS client consumption. All endpoints require au
 | `GET /api/plugins/pathways/geo/pathways/` | LineString | Every pathway type; filter with `?pathway_type=` |
 | `GET /api/plugins/pathways/geo/circuits/` | LineString | Circuit geometries |
 | `GET /api/plugins/pathways/geo/info/` | -- | Per-layer feature counts and thresholds for the map |
+| `GET /api/plugins/pathways/geo/anchor/` | Point or Polygon | Where a pathway end lands; see [Pathway End Anchor](#pathway-end-anchor) |
 | `GET /api/plugins/pathways/geo/external/<name>/` | Varies | External plugin layer |
 
 ## Authentication
@@ -161,6 +162,67 @@ All standard model filters are supported:
 ?parent_id=12
 ?ancestor_id=12
 ```
+
+## Pathway End Anchor
+
+`geo/anchor/` answers "where does a pathway end naming this land?" with
+one geometry, not a FeatureCollection. The Pathway form's map widget uses
+it to draw the locked start/end markers and to set Start/End from a
+drawn line. It has two query forms; a request must use exactly one
+(`400` otherwise).
+
+**By reference** -- exactly one of:
+
+| Parameter | Anchor returned |
+|-----------|-----------------|
+| `structure=<id>` | The structure's geometry |
+| `location=<id>` | The geometry of the structure the location is attached to (its own, else the nearest ancestor location's, else its site's) |
+| `junction=<id>` | The conduit junction's point on its trunk conduit |
+
+The named object must be viewable by the user (`404` otherwise). A
+location attached to a structure the user may not view returns a null
+anchor.
+
+**By point** -- `near=<lon>,<lat>&radius=<number>`: the structure a line
+end drawn at that WGS84 position picks.
+
+- `radius` is in storage SRID units and is clamped to between 1 (the
+  distance within which a save attaches an end) and 25.
+- Only structures the user may view are considered. A point inside a
+  polygon structure is at distance 0 from it.
+- The nearest structure within the radius is returned, unless the
+  second nearest is less than 1 unit farther: then the anchor is null
+  and `ambiguous` is `true`.
+
+```
+/api/plugins/pathways/geo/anchor/?location=7
+/api/plugins/pathways/geo/anchor/?near=-73.5501,45.4502&radius=12
+```
+
+Response (both forms):
+
+```json
+{
+  "anchor": {
+    "kind": "structure",
+    "via": "location",
+    "name": "MH-100",
+    "structure": {"id": 12, "name": "MH-100"},
+    "geometry": {"type": "Point", "coordinates": [-73.55, 45.45]}
+  },
+  "ambiguous": false
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `anchor` | `null` when nothing resolves: a location no structure encloses, a structure or trunk conduit without geometry, no structure within the radius |
+| `anchor.kind` | What the end lands on: `structure` or `junction` |
+| `anchor.via` | The field that named it: `structure`, `location` or `junction` |
+| `anchor.name` | Label for the anchor: the structure's name, or the junction's |
+| `anchor.structure` | The structure landed on; `null` for a junction |
+| `anchor.geometry` | WGS84 geometry. For a polygon the end lands on the nearest point of the outline |
+| `ambiguous` | `true` when a by-point query found two structures about equally close |
 
 ## Result Limits
 

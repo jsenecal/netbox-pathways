@@ -30,8 +30,7 @@ field's geometry type.
 
 ### Points
 
-- **Marker tool** - click anywhere on the map to drop the point. The
-  pin snaps to nearby Structure markers when within ~10 px on screen.
+- **Marker tool** - click anywhere on the map to drop the point.
 - **Drag** - move an existing marker by dragging.
 - **Delete** - select the marker and press Delete or use the trash icon
   in the toolbar.
@@ -42,9 +41,9 @@ field's geometry type.
   click to finish.
 - **Edit vertices** - click the line, then drag any vertex. Drag the
   midpoint diamonds to insert a new vertex.
-- **Endpoint snapping** - the first and last vertex snap to the
-  configured start/end Structure (or junction). If the endpoint sits
-  more than 1 metre from the structure, the form rejects it on save.
+- **Endpoint snapping** - the first and last vertex snap to the start
+  and end chosen in the form, when drawn close to them. See
+  [Start And End On The Map](#start-and-end-on-the-map).
 
 ### Polygons
 
@@ -52,7 +51,71 @@ field's geometry type.
 - **Edit** - drag vertices or midpoints exactly as for lines. The shape
   closes automatically.
 
+## Start And End On The Map
+
+On the Pathway form the map and the Start/End fields follow each other,
+so the line you draw and the endpoints you select cannot quietly
+disagree.
+
+**Choosing in the form shows on the map.** Selecting a start or end
+structure, location or conduit junction draws a locked orange marker
+where that end lands -- the structure itself (a dashed outline for a
+building footprint), the structure a location is attached to, or the
+junction's point on its trunk conduit -- and, when no line is drawn
+yet, moves the map to it. A location that no structure encloses has
+nothing to show.
+
+**Drawing on the map fills the form.** When you finish or edit a line
+and its first or last vertex sits on a structure, that structure becomes
+the Start or End structure and the vertex lands exactly on it:
+
+- Only an empty side is filled: one with no structure, location or
+  junction selected. What you selected yourself is never replaced.
+- A side the map filled keeps following the line: drag that end onto
+  another structure and the selection changes with it; drag it away from
+  every structure and the selection is cleared. Change the field by hand
+  and it is yours from then on. (After the form reloads -- a pathway
+  type change, a validation error -- every filled side counts as
+  selected by hand.)
+- The nearby structures layer must be on (see
+  [below](#nearby-structures-reference-layer)), so you can see what the
+  end will attach to. The widget says so once when it is off.
+- "On a structure" means within 20 pixels on screen, and never farther
+  than 25 metres or closer than the 1 metre a save accepts anyway;
+  inside a building footprint always counts.
+- When two structures are about equally close (a pole and its riser at
+  the same spot), nothing is picked and a notice asks you to choose in
+  the field.
+- Nothing is picked while a **Parent** is selected: the pathway inherits
+  the parent's endpoints.
+- Only structures are picked. Locations and conduit junctions are chosen
+  in their fields; the map then shows and snaps to them as above.
+- Only the line's two ends attach. Intermediate vertices never snap to
+  structures, and coordinates typed in the Coordinates tab or added with
+  the point helpers do not pick anything.
+
+**An end snaps only when it is close.** An end moves onto its selected
+structure or junction when it is within the same 20 pixels and 25
+metres. Farther away it stays where you drew it and a notice says so,
+for example `End is 140 m from MH-100; move it onto the structure or
+change End structure. The form will not save as drawn.` Either the line
+or the selection is wrong, and the widget does not guess which. Two
+exceptions:
+
+- An end drawn inside a building footprint, on a side that names a
+  location, is an indoor end and stays where it is. (When the side names
+  the building itself the end lands on the outline.)
+- An aerial span is always the straight line between its two structures:
+  once both are known the line is redrawn between them whatever was
+  drawn.
+
+Lines are not reversed for you: if you draw from the end structure to
+the start structure, both ends report that they are far from their
+structure.
+
 ## Snapping And Tolerance
+
+The map only keeps the editor honest; the save decides.
 
 When you draw or edit a pathway `geometry`, the plugin's `Pathway.clean()` method
 checks each endpoint against the related Structure or Junction:
@@ -171,17 +234,20 @@ layer is off.
 - The layer fetches the current viewport from the GeoJSON API on every
   pan or zoom, starting at zoom 13. Structure names appear as labels
   from zoom 17. Structures sitting exactly on the pathway's locked
-  start/end markers are hidden so those stay visible.
+  start/end markers are hidden so those stay visible, and reappear when
+  the endpoint is changed.
 - On a Structure form, the structure being edited is left out of the
   layer -- otherwise its own faded copy would sit under the editable
   marker, and stay behind as a ghost at the old position once you moved
   the marker. Other structures at the same spot are still drawn, since
   coincident plant is exactly the context the layer is for.
-- Reference markers are context only: nothing snaps to them. Endpoint
-  snapping still applies exclusively to the configured start/end
-  structures. If a run physically passes intermediate structures, model
-  it as one span per adjacent structure pair rather than bending a
-  single polyline through them.
+- Reference markers never attract a vertex while you draw or drag. On
+  the Pathway form, a line's first or last vertex left on one sets that
+  structure as Start or End when the side is still empty (see
+  [Start And End On The Map](#start-and-end-on-the-map)); intermediate
+  vertices never attach. If a run physically passes intermediate
+  structures, model it as one span per adjacent structure pair rather
+  than bending a single polyline through them.
 
 ## CSV Bulk Import
 

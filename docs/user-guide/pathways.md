@@ -192,6 +192,8 @@ Every pathway has a start endpoint and an end endpoint. These can be:
 
 You can mix endpoint types. For example, a conduit starting at a manhole (structure) and ending at an equipment room (location) models a building entrance path.
 
+Structures can be set from the map: on the pathway form, draw the line from one structure to another and the empty Start and End structure fields are filled with the structures under its two ends. Locations and junctions are chosen in their fields. Either way, the map shows where each selected end lands and snaps the line to it when drawn close enough. See [Start And End On The Map](map-widget.md#start-and-end-on-the-map).
+
 ### Indoor pathways
 
 When both endpoints are locations, the pathway is indoor and the geometry is optional -- NetBox locations carry no coordinates, so there is nothing to draw. Simply pick the two locations and save; the pathway is created without geometry and does not appear on the interactive map or in the GeoJSON API layers. A geometry is still required whenever either endpoint is geographic (a structure or a junction), unless the pathway has a parent.
@@ -203,14 +205,14 @@ When both endpoints are locations, the pathway is indoor and the geometry is opt
    **Conduits**), which presets the type
 2. Choose the **Pathway Type**; the form shows that type's fields
 3. Set the label, endpoints, parent (where the type allows one) and type-specific fields
-4. Draw the geometry on the map widget or enter it manually (not needed for a pathway with a parent)
+4. Draw the geometry on the map widget or enter it manually (not needed for a pathway with a parent); ends drawn on a structure fill in the Start and End structure left empty in step 3
 5. Save
 
 The per-type menu links open the pathway list filtered with
 `?pathway_type=<type>`.
 
 !!! tip
-    The map widget snaps to nearby structures when drawing a geometry. Start and end your line near your selected structures for accurate geometry.
+    Start and end your line on the structures it connects. The map widget fills in empty Start and End structure fields from the line's ends, and snaps the ends to the endpoints already selected when they are drawn close to them.
 
 ## Pathway on the Map
 
