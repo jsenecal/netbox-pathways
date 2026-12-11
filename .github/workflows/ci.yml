@@ -98,7 +98,7 @@ jobs:
       - run: make js-dist-check
 
   test:
-    name: Test (Python ${{ matrix.python }}, NetBox ${{ matrix.netbox }})
+    name: Test (Python ${{ matrix.python }}, NetBox ${{ matrix.netbox }}${{ matrix.branching && ', netbox-branching' || '' }})
     runs-on: ubuntu-latest
     needs: [lint, changes]
     if: needs.changes.outputs.code == 'true'
@@ -112,6 +112,12 @@ jobs:
         netbox:
           # renovate: datasource=github-releases depName=netbox-community/netbox
           - "4.7.7"
+        # One lane also loads netbox-branching, so the suite runs with its
+        # router and DynamicSchemaDict in place.
+        branching: [false, true]
+        exclude:
+          - {branching: true, python: "3.12"}
+          - {branching: true, python: "3.13"}
     services:
       postgres:
         image: postgis/postgis:17-3.4
@@ -193,8 +199,23 @@ jobs:
           uv venv
           uv pip install -r /opt/netbox/requirements.txt
           uv pip install -e ".[dev]"
+          if [ "${{ matrix.branching }}" = "true" ]; then
+            uv pip install netboxlabs-netbox-branching==1.2.4
+          fi
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
           echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+
+      - name: Enable netbox-branching
+        if: matrix.branching
+        run: |
+          cat >> /opt/netbox/netbox/netbox/configuration.py << 'EOF_CFG'
+
+          from netbox_branching.utilities import DynamicSchemaDict
+
+          DATABASES = DynamicSchemaDict(DATABASES)
+          DATABASE_ROUTERS = ["netbox_branching.database.BranchAwareRouter"]
+          PLUGINS.append("netbox_branching")
+          EOF_CFG
 
       - name: Run migrations
         env:
@@ -214,7 +235,7 @@ jobs:
           pytest tests/ -v --tb=short --cov=netbox_pathways --cov-report=xml
 
       - name: Upload coverage to Codecov
-        if: matrix.python == '3.13' && startsWith(matrix.netbox, '4.7.')
+        if: matrix.python == '3.13' && startsWith(matrix.netbox, '4.7.') && !matrix.branching
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
