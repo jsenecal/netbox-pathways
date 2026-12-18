@@ -14,7 +14,7 @@
     "@vitest/coverage-v8": "^5.0.0",
     "esbuild": "^0.28.0",
     "jsdom": "^30.0.0",
-    "typescript": "~7.0.0",
+    "typescript": "~7.1.0",
     "vitest": "^5.0.0"
   }
 }
