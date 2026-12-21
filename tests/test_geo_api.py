@@ -290,6 +290,31 @@ class TestPathwayGeoAPI:
         )
         assert resp2.status_code == 304
 
+    def test_query_count_independent_of_feature_count(self, api_client, structures, srid):
+        """Each feature carries its anchors: they must load with the page, not one query per feature."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def bank(i):
+            return Pathway.objects.create(
+                pathway_type="conduit_bank",
+                label=f"Geo-QC{i}",
+                start_structure=structures[0],
+                end_structure=structures[2],
+                geometry=LineString((100, 100), (300, 300 + i), srid=srid),
+            )
+
+        url = "/api/plugins/pathways/geo/pathways/?pathway_type=conduit_bank"
+        counts = []
+        for total in (2, 6):
+            while Pathway.objects.filter(pathway_type="conduit_bank").count() < total:
+                bank(Pathway.objects.count())
+            with CaptureQueriesContext(connection) as ctx:
+                resp = api_client.get(url, format="json")
+            assert len(resp.json()["features"]) == total
+            counts.append(len(ctx.captured_queries))
+        assert counts[0] == counts[1]
+
 
 # ---------------------------------------------------------------------------
 # GeoJSON API — exclude_status (issue #68: hide inactive infrastructure)
