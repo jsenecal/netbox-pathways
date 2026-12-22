@@ -3,6 +3,8 @@
 import pytest
 from dcim.models import Site
 from django.contrib.gis.geos import LineString, Point
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from netbox_pathways.geo import (
     LEAFLET_SRID,
@@ -196,6 +198,25 @@ class TestStructureGeoAPI:
         resp = api_client.get("/api/plugins/pathways/geo/structures/", format="json")
         assert "ETag" in resp
 
+    def test_query_count_independent_of_feature_count(self, api_client, srid, site):
+        """Every serialized field must load with the page, not one query per feature."""
+        url = "/api/plugins/pathways/geo/structures/"
+        counts = []
+        for total in (2, 6):
+            while Structure.objects.count() < total:
+                i = Structure.objects.count()
+                Structure.objects.create(
+                    name=f"Geo-QS{i}",
+                    geometry=Point(100 + i, 100 + i, srid=srid),
+                    site=site,
+                    structure_type="manhole",
+                )
+            with CaptureQueriesContext(connection) as ctx:
+                resp = api_client.get(url, format="json")
+            assert len(resp.json()["features"]) == total
+            counts.append(len(ctx.captured_queries))
+        assert counts[0] == counts[1]
+
     def test_etag_304_on_second_request(self, api_client, structures):
         resp1 = api_client.get("/api/plugins/pathways/geo/structures/", format="json")
         etag = resp1["ETag"]
@@ -292,8 +313,6 @@ class TestPathwayGeoAPI:
 
     def test_query_count_independent_of_feature_count(self, api_client, structures, srid):
         """Each feature carries its anchors: they must load with the page, not one query per feature."""
-        from django.db import connection
-        from django.test.utils import CaptureQueriesContext
 
         def bank(i):
             return Pathway.objects.create(
