@@ -390,9 +390,14 @@ function initializePathwaysMap(elementId: string, config: MapInitConfig): void {
             btn.appendChild(chip);
         }
         chip.textContent = count.toLocaleString();
+        chip.title = count.toLocaleString() + ' in view -- zoom in to show them';
     }
 
-    function _applyDecisionToToggles(decision: RenderingDecision, info: MapInfo): void {
+    // Layers the server refused for the current viewport, with their counts.
+    // Reset on every load; a refusal dims its toggle like an /info 'hide'.
+    const _refusedCounts: Record<string, number> = {};
+
+    function _applyDecisionToToggles(decision: RenderingDecision, info: MapInfo | null): void {
         for (const lname in LAYER_INFO_KEY) {
             if (!_layerCheckboxes[lname]) continue;
             const btn = _layerCheckboxes[lname].closest('.pw-layer-toggle');
@@ -401,14 +406,16 @@ function initializePathwaysMap(elementId: string, config: MapInitConfig): void {
             // Hidden layers (decision said 'hide') get dimmed with a count chip.
             // Only show the chip while the layer is enabled in the toggle.
             const enabled = _layerCheckboxes[lname].checked;
-            const isHidden = enabled && decision.layers[infoKey] === 'hide';
+            const refusedCount = _refusedCounts[infoKey];
+            const isHidden = enabled && (decision.layers[infoKey] === 'hide' || refusedCount != null);
             btn.classList.toggle('pw-layer-unavailable', isHidden);
             if (isHidden) {
-                let count: number | undefined;
-                if (infoKey.startsWith('external:')) {
-                    count = info.counts.external?.[infoKey.slice(9)];
-                } else {
-                    count = (info.counts as unknown as Record<string, number>)[infoKey];
+                // A refusal carries its own count; an /info 'hide' reads it from /info
+                let count: number | undefined = refusedCount;
+                if (count == null && info) {
+                    count = infoKey.startsWith('external:')
+                        ? info.counts.external?.[infoKey.slice(9)]
+                        : (info.counts as unknown as Record<string, number>)[infoKey];
                 }
                 _setLayerChip(lname, count ?? 0);
             } else {
@@ -419,7 +426,8 @@ function initializePathwaysMap(elementId: string, config: MapInitConfig): void {
 
     function _runLoad(decision: RenderingDecision | null, info: MapInfo | null): void {
         const zoom = map.getZoom();
-        if (decision && info) _applyDecisionToToggles(decision, info);
+        for (const key of Object.keys(_refusedCounts)) delete _refusedCounts[key];
+        if (decision) _applyDecisionToToggles(decision, info);
 
         // Reset pathway stats
         pathwayCount = 0;
@@ -445,6 +453,10 @@ function initializePathwaysMap(elementId: string, config: MapInitConfig): void {
             },
             onStructuresLoaded: function (count: number) {
                 if (structureCountEl) structureCountEl.textContent = String(count);
+            },
+            onLayerRefused: function (infoKey: string, count: number) {
+                _refusedCounts[infoKey] = count;
+                if (decision) _applyDecisionToToggles(decision, info);
             },
             onPathwayLoaded: function (data: GeoJSON.FeatureCollection) {
                 const count = data.features ? data.features.length : 0;

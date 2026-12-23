@@ -18,7 +18,8 @@ from django.http import Http404, JsonResponse
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from netbox_pathways.api.geo import MAX_GEO_RESULTS, _parse_bbox_wgs84
+from netbox_pathways.api import geo
+from netbox_pathways.api.geo import _parse_bbox_wgs84
 from netbox_pathways.geo import LEAFLET_SRID, get_srid
 from netbox_pathways.registry import SUPPORTED_GEO_MODELS, registry
 
@@ -114,7 +115,10 @@ class ExternalLayerGeoView(APIView):
         if bbox_poly is not None:
             qs = qs.filter(_geo_4326__intersects=bbox_poly)
 
-        qs = qs[:MAX_GEO_RESULTS]
+        # Refuse rather than truncate, as the native layer endpoints do
+        count = qs.count()
+        if count > geo.max_geo_results():
+            return geo.too_many_response(count)
 
         features = []
         for obj in qs:

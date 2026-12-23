@@ -45,11 +45,18 @@ PLUGINS_CONFIG = {
 | Setting               | Type  | Default | Description                                                              |
 |-----------------------|-------|---------|--------------------------------------------------------------------------|
 | `geo_length_decimals` | `int` | `2`     | Decimal digits shown on computed `geo_length` values (`0` = whole metres) |
+| `max_geo_results`     | `int` | `2000`  | Most features one GeoJSON layer request returns; over it the endpoint refuses (see [Result Limits](../reference/geojson-api.md#result-limits)) |
 
 Computed pathway lengths (`geo_length`) are rounded for display and API
 output -- centimetre precision by default, matching the best survey-grade
 GPS accuracy; sorting and filtering always use the full-precision PostGIS
 value.
+
+`max_geo_results` protects the server and the browser from very large layer
+requests. Raise it on a deployment that can serve and draw more, lower it
+on a small one. It is a server setting only: no request parameter can
+override it. The map's pathway layers hide at the same count unless
+`map_thresholds` sets their `hide` value.
 
 ## Tile Providers
 

@@ -34,6 +34,11 @@ class NetBoxPathwaysConfig(PluginConfig):
         "map_overlays": [],
         # Decimal digits shown on computed geo_length values (0 = whole metres)
         "geo_length_decimals": 2,
+        # Most features a map layer endpoint returns for one request; over it
+        # the endpoint refuses instead of sending a partial layer. Pathway
+        # layers hide on the map at the same count unless map_thresholds says
+        # otherwise
+        "max_geo_results": 2000,
     }
     django_apps = [
         "django.contrib.gis",

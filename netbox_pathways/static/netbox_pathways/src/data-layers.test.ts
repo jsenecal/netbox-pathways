@@ -406,3 +406,77 @@ describe('serverSearch', () => {
         expect(hit).toMatchObject({ name: 'Bank 1', typeKey: 'conduit_bank', matchedChild: 'Duct 7' });
     });
 });
+
+// ---------------------------------------------------------------------------
+// Result cap: an over-full request is refused, never drawn in part
+// ---------------------------------------------------------------------------
+
+import { _resetGeoCache } from './data-layers';
+
+describe('refused layer requests', () => {
+    const VIEWPORT = '-1,-1,1,1';
+    const bounds = { getWest: () => -1, getSouth: () => -1, getEast: () => 1, getNorth: () => 1 };
+    const map = { getZoom: () => 15, getBounds: () => bounds, hasLayer: () => true } as unknown as L.Map;
+    const refusal = { type: 'FeatureCollection', features: [], too_many: true, count: 2500 };
+    const empty = { type: 'FeatureCollection', features: [] };
+
+    let geoJSON: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        localStorage.clear();
+        _resetGeoCache();
+        geoJSON = vi.fn(() => ({ addTo: vi.fn(), eachLayer: vi.fn() }));
+        vi.stubGlobal('L', { geoJSON });
+    });
+
+    /** Answer each request with the next body in `bodies`; returns the bboxes requested. */
+    function stubFetchSequence(bodies: unknown[]): string[] {
+        const bboxes: string[] = [];
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+            bboxes.push(query(url).get('bbox') as string);
+            const body = bodies[Math.min(bboxes.length, bodies.length) - 1];
+            return { ok: true, status: 200, headers: { get: () => 'etag' }, json: async () => body };
+        }));
+        return bboxes;
+    }
+
+    function load(onLayerRefused: (key: string, count: number) => void): void {
+        const groups = new Proxy({}, { get: () => ({ clearLayers: vi.fn() }) }) as unknown as DataLayerGroups;
+        loadDataLayers(map, groups, { clusterMode: 'off', layers: { submarine: 'render' } }, null, { onLayerRefused });
+    }
+
+    it('retries the bare viewport when the padded fetch is refused, and draws what fits', async () => {
+        const bboxes = stubFetchSequence([refusal, empty]);
+        const refused = vi.fn();
+
+        load(refused);
+        await vi.waitFor(() => expect(geoJSON).toHaveBeenCalled());
+
+        expect(bboxes).toHaveLength(2);
+        expect(bboxes[0]).not.toBe(VIEWPORT);
+        expect(bboxes[1]).toBe(VIEWPORT);
+        expect(refused).not.toHaveBeenCalled();
+    });
+
+    it('draws nothing and reports the count when the viewport itself is refused', async () => {
+        const bboxes = stubFetchSequence([refusal, refusal]);
+        const refused = vi.fn();
+
+        load(refused);
+        await vi.waitFor(() => expect(refused).toHaveBeenCalledWith('submarine', 2500));
+
+        expect(geoJSON).not.toHaveBeenCalled();
+    });
+
+    it('answers the same viewport from the cached refusal', async () => {
+        const bboxes = stubFetchSequence([refusal, refusal]);
+        const refused = vi.fn();
+
+        load(refused);
+        await vi.waitFor(() => expect(refused).toHaveBeenCalledTimes(1));
+        load(refused);
+
+        expect(refused).toHaveBeenCalledTimes(2);
+        expect(bboxes).toHaveLength(2);
+    });
+});

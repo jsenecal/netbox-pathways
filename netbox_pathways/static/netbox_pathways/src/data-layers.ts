@@ -231,8 +231,18 @@ export async function fetchMapInfo(
 
 const _inflightControllers: Record<string, AbortController> = {};
 
+/**
+ * A layer endpoint's answer. Over the server's result cap it is a refusal:
+ * no features, ``too_many`` set and ``count`` the number matched, never a
+ * partial list.
+ */
+export interface GeoResponse extends GeoJSON.FeatureCollection {
+    too_many?: boolean;
+    count?: number;
+}
+
 interface FetchResult {
-    data: GeoJSON.FeatureCollection | null;  // null on 304
+    data: GeoResponse | null;  // null on 304
     etag: string;
 }
 
@@ -275,7 +285,7 @@ export async function fetchGeoJSON(
         if (response.status === 304) {
             callback({ data: null, etag });
         } else if (response.ok) {
-            const data = await response.json() as GeoJSON.FeatureCollection;
+            const data = await response.json() as GeoResponse;
             callback({ data, etag });
         }
     } catch (e) {
@@ -491,10 +501,15 @@ interface GeoCacheEntry {
     zoom: number;
     extraKey: string;
     etag: string;
-    data: GeoJSON.FeatureCollection;
+    data: GeoResponse;
 }
 
 const _geoCache: Record<string, GeoCacheEntry[]> = {};
+
+/** Test-only: forget every cached layer response. */
+export function _resetGeoCache(): void {
+    for (const endpoint of Object.keys(_geoCache)) delete _geoCache[endpoint];
+}
 
 /** Cache key fragment for extra params + the active status/occupancy filters. */
 function _extraKeyFor(extraParams?: Record<string, string | number>): string {
@@ -503,7 +518,13 @@ function _extraKeyFor(extraParams?: Record<string, string | number>): string {
         + '|' + (OccupancyPrefs.occupiedParam() || '');
 }
 
-/** Find a cache entry that covers a given viewport at a given zoom. */
+/**
+ * Find a cache entry that answers a given viewport at a given zoom.
+ *
+ * Features fetched for a box answer any viewport inside it. A refusal is
+ * the opposite: too many features in a box says nothing about a smaller
+ * one, so it answers only a viewport that contains its box.
+ */
 function _findCovering(
     endpoint: string, zoom: number, extraKey: string,
     west: number, south: number, east: number, north: number,
@@ -512,18 +533,18 @@ function _findCovering(
     if (!entries) return null;
     for (let i = entries.length - 1; i >= 0; i--) {
         const e = entries[i];
-        if (e.zoom === zoom && e.extraKey === extraKey &&
-            west >= e.west && south >= e.south &&
-            east <= e.east && north <= e.north) {
-            return e;
-        }
+        if (e.zoom !== zoom || e.extraKey !== extraKey) continue;
+        const answers = e.data.too_many
+            ? west <= e.west && south <= e.south && east >= e.east && north >= e.north
+            : west >= e.west && south >= e.south && east <= e.east && north <= e.north;
+        if (answers) return e;
     }
     return null;
 }
 
 function _storeInCache(
     endpoint: string, west: number, south: number, east: number, north: number,
-    zoom: number, extraKey: string, etag: string, data: GeoJSON.FeatureCollection,
+    zoom: number, extraKey: string, etag: string, data: GeoResponse,
 ): void {
     if (!_geoCache[endpoint]) _geoCache[endpoint] = [];
     const cache = _geoCache[endpoint];
@@ -534,7 +555,7 @@ function _storeInCache(
 export function cachedFetch(
     map: L.Map,
     endpoint: string,
-    callback: (data: GeoJSON.FeatureCollection) => void,
+    callback: (data: GeoResponse) => void,
     extraParams?: Record<string, string | number>,
 ): void {
     const b = map.getBounds();
@@ -549,18 +570,24 @@ export function cachedFetch(
         return;
     }
 
-    // Cache miss -- expand bbox and fetch
+    function _fetchBox(
+        fw: number, fs: number, fe: number, fn: number, onRefused: (data: GeoResponse) => void,
+    ): void {
+        fetchGeoJSON(endpoint, fw + ',' + fs + ',' + fe + ',' + fn, function (result: FetchResult) {
+            if (!result.data) return;
+            _storeInCache(endpoint, fw, fs, fe, fn, zoom, extraKey, result.etag, result.data);
+            (result.data.too_many ? onRefused : callback)(result.data);
+        }, extraParams);
+    }
+
+    // Cache miss -- fetch an expanded bbox so short pans hit the cache. The
+    // padding quadruples the area counted against the server's cap, so a
+    // refused padded box is retried at the bare viewport before giving up.
     const dw = (east - west) * OVERFETCH;
     const dh = (north - south) * OVERFETCH;
-    const fw = west - dw, fs = south - dh, fe = east + dw, fn = north + dh;
-    const fetchBbox = fw + ',' + fs + ',' + fe + ',' + fn;
-
-    fetchGeoJSON(endpoint, fetchBbox, function (result: FetchResult) {
-        if (result.data) {
-            _storeInCache(endpoint, fw, fs, fe, fn, zoom, extraKey, result.etag, result.data);
-            callback(result.data);
-        }
-    }, extraParams);
+    _fetchBox(west - dw, south - dh, east + dw, north + dh, function () {
+        _fetchBox(west, south, east, north, callback);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +643,8 @@ export function preloadNeighbors(map: L.Map, specs: PreloadSpec[]): void {
         if (map.getZoom() !== zoom) return;
         const q = queue[idx++];
         fetchGeoJSON(q.endpoint, q.bbox, function (result: FetchResult) {
-            if (result.data) {
+            // A refused neighbour is not cached: a visit there retries at the bare viewport
+            if (result.data && !result.data.too_many) {
                 _storeInCache(q.endpoint, q.fw, q.fs, q.fe, q.fn, q.zoom, q.extraKey, result.etag, result.data);
             }
             _preloadTimer = setTimeout(_next, 50);
@@ -638,6 +666,8 @@ export interface LoadCallbacks {
     onFeatureCreated?: (entry: FeatureEntry) => void;
     onStructuresLoaded?: (count: number) => void;
     onPathwayLoaded?: (data: GeoJSON.FeatureCollection) => void;
+    /** A layer the server refused to send because ``count`` features match the viewport. */
+    onLayerRefused?: (infoKey: PathwayInfoKey, count: number) => void;
     onAllLoaded?: (allFeatures: FeatureEntry[]) => void;
 }
 
@@ -769,6 +799,8 @@ export function loadDataLayers(
     });
 
     const allFeatures: FeatureEntry[] = [];
+    // Layers the server refused for this viewport; not worth preloading around
+    const refused = new Set<PathwayInfoKey>();
     let pendingLoads = 0;
     let totalExpectedLoads = 0;
 
@@ -793,7 +825,8 @@ export function loadDataLayers(
                 specs.push({ endpoint: 'structures/', extraParams: { zoom: zoom } });
             }
             PATHWAY_CONFIGS.forEach(function (cfg) {
-                if (live.layers[cfg.infoKey] === 'render' && map.hasLayer(dataLayers[cfg.layerKey])) {
+                if (live.layers[cfg.infoKey] === 'render' && map.hasLayer(dataLayers[cfg.layerKey])
+                    && !refused.has(cfg.infoKey)) {
                     specs.push({ endpoint: cfg.endpoint });
                 }
             });
@@ -901,8 +934,14 @@ export function loadDataLayers(
         const layer = dataLayers[cfg.layerKey];
         if (live.layers[cfg.infoKey] !== 'render') return;
         if (!map.hasLayer(layer)) return;
-        cachedFetch(map, cfg.endpoint, function (data: GeoJSON.FeatureCollection) {
+        cachedFetch(map, cfg.endpoint, function (data: GeoResponse) {
             layer.clearLayers();
+            if (data.too_many) {
+                refused.add(cfg.infoKey);
+                if (callbacks.onLayerRefused) callbacks.onLayerRefused(cfg.infoKey, data.count ?? 0);
+                _checkAllLoaded();
+                return;
+            }
             const geoLayer = L.geoJSON(data, _makePathwayOpts(cfg.featureType, cfg.style));
             geoLayer.addTo(layer);
             addLineLabels(geoLayer, layer, map);

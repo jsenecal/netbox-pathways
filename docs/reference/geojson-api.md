@@ -226,7 +226,20 @@ Response (both forms):
 
 ## Result Limits
 
-GeoJSON responses are capped at **2000 features** per request to prevent performance issues. Use bounding box filtering for dense areas.
+A GeoJSON layer request returns at most `max_geo_results` features (**2000**
+by default, see [Configuration](../getting-started/configuration.md)). The
+limit is a server setting; no query parameter raises or lowers it. A request
+that matches more is refused rather than truncated: the response is still
+`200 OK` with an `ETag`, but carries no features and says how many matched:
+
+```json
+{"type": "FeatureCollection", "features": [], "too_many": true, "count": 5622}
+```
+
+This applies to the pathway, circuit and reference-mode external layer
+endpoints, and to structures requested without `zoom`. Structures requested
+with `zoom` are aggregated into grid clusters instead. Narrow the request
+with a smaller `bbox` or more filters to get the features.
 
 ## CORS
 

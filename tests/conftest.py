@@ -158,3 +158,19 @@ def migrate_to():
     executor = MigrationExecutor(connection)
     executor.loader.build_graph()
     executor.migrate(executor.loader.graph.leaf_nodes("netbox_pathways"))
+
+
+@pytest.fixture
+def geo_cap(settings):
+    """Set the ``max_geo_results`` plugin setting for one test.
+
+    Returns a setter so a test can size the cap to its own fixtures.
+    """
+
+    def _set(value):
+        settings.PLUGINS_CONFIG = {
+            **settings.PLUGINS_CONFIG,
+            "netbox_pathways": {**settings.PLUGINS_CONFIG.get("netbox_pathways", {}), "max_geo_results": value},
+        }
+
+    return _set
