@@ -455,8 +455,8 @@ class StructureBulkEditForm(NetBoxModelBulkEditForm):
     )
     tenant = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=False, selector=True)
     installed_by = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=False, selector=True)
-    status = forms.ChoiceField(choices=StructureStatusChoices, required=False)
-    structure_type = forms.ChoiceField(choices=StructureTypeChoices, required=False)
+    status = forms.ChoiceField(choices=add_blank_choice(StructureStatusChoices), required=False)
+    structure_type = forms.ChoiceField(choices=add_blank_choice(StructureTypeChoices), required=False)
     commissioned_date = forms.DateField(required=False)
 
     model = Structure
@@ -464,7 +464,15 @@ class StructureBulkEditForm(NetBoxModelBulkEditForm):
         FieldSet("status", "site", "location", "structure_type", "tenant", name="Structure"),
         FieldSet("installed_by", "commissioned_date", name="Lifecycle"),
     )
-    nullable_fields = ("site", "location", "tenant", "installed_by", "commissioned_date", "access_notes")
+    nullable_fields = (
+        "structure_type",
+        "site",
+        "location",
+        "tenant",
+        "installed_by",
+        "commissioned_date",
+        "access_notes",
+    )
 
 
 # --- Pathway ---
@@ -1130,7 +1138,7 @@ class PlannedRouteImportForm(NetBoxModelImportForm):
 
 
 class PlannedRouteBulkEditForm(NetBoxModelBulkEditForm):
-    status = forms.ChoiceField(choices=PlannedRouteStatusChoices, required=False)
+    status = forms.ChoiceField(choices=add_blank_choice(PlannedRouteStatusChoices), required=False)
     tenant = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=False, selector=True)
 
     model = PlannedRoute

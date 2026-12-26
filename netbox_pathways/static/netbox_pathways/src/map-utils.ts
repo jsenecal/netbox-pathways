@@ -331,10 +331,14 @@ export function debounce(fn: () => void, delay: number): () => void {
 
 function ringCentroid(ring: GeoJSON.Position[] | undefined): GeoJSON.Position | null {
     if (!ring || ring.length < 4) return null;
+    // Work relative to the first vertex: a footprint spans far less than its
+    // coordinates, so the shoelace terms of absolute lon/lat nearly cancel and
+    // rounding error moves the result by tens of metres.
+    const [ox, oy] = ring[0];
     let area = 0, cx = 0, cy = 0;
     for (let i = 0; i < ring.length - 1; i++) {
-        const [x0, y0] = ring[i];
-        const [x1, y1] = ring[i + 1];
+        const x0 = ring[i][0] - ox, y0 = ring[i][1] - oy;
+        const x1 = ring[i + 1][0] - ox, y1 = ring[i + 1][1] - oy;
         const cross = x0 * y1 - x1 * y0;
         area += cross;
         cx += (x0 + x1) * cross;
@@ -347,7 +351,7 @@ function ringCentroid(ring: GeoJSON.Position[] | undefined): GeoJSON.Position | 
         for (let i = 0; i < n; i++) { sx += ring[i][0]; sy += ring[i][1]; }
         return [sx / n, sy / n];
     }
-    return [cx / (3 * area), cy / (3 * area)];
+    return [ox + cx / (3 * area), oy + cy / (3 * area)];
 }
 
 /**
