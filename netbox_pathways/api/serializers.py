@@ -69,6 +69,7 @@ class StructureSerializer(NetBoxModelSerializer):
             "access_notes",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
             "no_pathways",
@@ -79,7 +80,7 @@ class StructureSerializer(NetBoxModelSerializer):
             "url",
             "display_url",
             "display",
-            "label",
+            "name",
             "structure_type",
             "no_pathways",
             "description",
@@ -179,6 +180,7 @@ class PathwaySerializer(PathwayAnchorsMixin, NetBoxModelSerializer):
             "commissioned_date",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -207,6 +209,7 @@ class ConduitJunctionSerializer(NetBoxModelSerializer):
             "position_on_trunk",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -234,6 +237,7 @@ class PathwayLocationSerializer(NetBoxModelSerializer):
             "sequence",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -266,6 +270,7 @@ class CableSegmentSerializer(NetBoxModelSerializer):
             "lashed_with",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -291,6 +296,7 @@ class SiteGeometrySerializer(NetBoxModelSerializer):
             "geometry",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -315,6 +321,7 @@ class CircuitGeometrySerializer(NetBoxModelSerializer):
             "provider_reference",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]
@@ -352,6 +359,7 @@ class PlannedRouteSerializer(NetBoxModelSerializer):
             "cable",
             "comments",
             "tags",
+            "custom_fields",
             "created",
             "last_updated",
         ]

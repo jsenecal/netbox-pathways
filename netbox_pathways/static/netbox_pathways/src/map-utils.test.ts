@@ -684,3 +684,27 @@ describe('setLayerDimmed', () => {
         expect(path.setStyle).toHaveBeenLastCalledWith({ opacity: 0.8, fillOpacity: 0.3 });
     });
 });
+
+describe('featureAnchor on small footprints at geographic coordinates', () => {
+    // Degrees spanned by a few metres at mid latitudes: small against the
+    // coordinates themselves, which is where an absolute shoelace loses them.
+    it.each([
+        ['Montreal', -73.567256, 45.501689],
+        ['Grenoble', 5.724524, 45.188529],
+        ['Sydney', 151.209296, -33.86882],
+    ])('anchors a ~5 m square near %s at its centre', (_name, lon, lat) => {
+        const dx = 0.000064;
+        const dy = 0.000045;
+        for (let i = 0; i < 20; i++) {
+            const x = lon + i * 0.0000137;
+            const y = lat + i * 0.0000091;
+            const [cx, cy] = featureAnchor({
+                type: 'Polygon',
+                coordinates: [[[x, y], [x + dx, y], [x + dx, y + dy], [x, y + dy], [x, y]]],
+            })!;
+            // 1e-9 degrees is about 0.1 mm.
+            expect(cx).toBeCloseTo(x + dx / 2, 9);
+            expect(cy).toBeCloseTo(y + dy / 2, 9);
+        }
+    });
+});
