@@ -5,31 +5,46 @@ from django.db.models.signals import post_delete, post_save, pre_delete, pre_sav
 from django.dispatch import receiver
 
 from .attachment import refresh_anchors, refresh_for_locations, refresh_for_site
-from .models import CableSegment, Pathway, SiteGeometry, Structure
+from .branching import current_replay
+from .models import UNTERMINATED_CABLE, CableSegment, Pathway, SiteGeometry, Structure
 
 
 @receiver(pre_save, sender=CableSegment)
-def enforce_cable_routability(sender, instance, **kwargs):
-    """Enforce that cable has A+B terminations before saving segments."""
-    if not instance.cable_id:
-        return
-    from dcim.models import CableTermination
+def enforce_cable_routability(sender, instance, raw=False, **kwargs):
+    """Enforce that cable has A+B terminations before saving segments.
 
-    a_exists = CableTermination.objects.filter(
-        cable_id=instance.cable_id,
-        cable_end="A",
-    ).exists()
-    b_exists = CableTermination.objects.filter(
-        cable_id=instance.cable_id,
-        cable_end="B",
-    ).exists()
-    if not (a_exists and b_exists):
-        raise ValidationError("Cable must have both A and B terminations before routing.")
+    A raw save (a fixture, or a netbox-branching merge) may come before the
+    terminations it relies on; a merge checks them in CableSegment itself.
+    """
+    if raw or instance.cable_is_terminated():
+        return
+    if current_replay() is None:
+        raise ValidationError(UNTERMINATED_CABLE)
 
 
 # Stored pathway anchors (attachment.resolve_anchor) follow the hierarchy.
 # Structure.location changes are handled in Structure.save(), which knows the
-# old value; the hooks below cover changes made elsewhere.
+# old value; the hooks below cover changes made elsewhere, and saves that
+# bypass save().
+
+
+@receiver(post_save, sender=Pathway)
+@receiver(post_save, sender=SiteGeometry)
+@receiver(post_save, sender=Structure)
+def refresh_anchors_on_raw_save(sender, instance, raw=False, **kwargs):
+    """Refresh what a raw save would leave stale.
+
+    A netbox-branching merge or sync, like a fixture, creates objects without
+    calling their save(), where anchors are otherwise kept current.
+    """
+    if not raw:
+        return
+    if sender is Pathway:
+        refresh_anchors(Pathway.objects.filter(pk=instance.pk))
+    elif sender is SiteGeometry:
+        refresh_for_site(instance.site_id)
+    else:
+        refresh_for_locations(Location.objects.filter(pk=instance.location_id))
 
 
 @receiver(post_save, sender=Location)

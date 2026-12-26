@@ -51,6 +51,10 @@ migrations on a 0.4.x database.
 - The generic Pathways list (`/plugins/pathways/pathways/`) no longer returns HTTP 500 (`NoReverseMatch: pathway_edit`) (#167). It is now the list for every pathway type, with edit and delete row actions.
 - `installed_by_id` filters every pathway type (#175).
 - `import_geodata` imports features again on Django 6; every row failed with "property 'coord_dim' of 'LineString' object has no setter".
+- Route finding no longer shares a cached network between requests: one search's avoid list or waypoints could change the next search's route, new pathways were ignored for up to five minutes, and routes leaked between netbox-branching branches (#218).
+- Inserting a cable segment ahead of two or more others no longer fails with a server error, the renumbering is change-logged, and a branch with such an insert can be merged and reverted (#215).
+- The structures that pathway ends attach to are kept current by netbox-branching merges, reverts and syncs; `reanchor_pathways` is no longer needed afterwards (#217).
+- netbox-branching reverts and squash merges no longer fail because a pathway is replayed before the structure it hangs from, or a routed cable before its terminations. Both checks run once all changes are applied (#216).
 - The "Show on Map" button selects the drawn container a pathway runs in, and is hidden when nothing is drawn for it (a tray, or a conduit in a raceway).
 - Planned routes and route-planner results draw a pathway without geometry of its own (an innerduct) along its container instead of leaving it off the map.
 - The Planned Route edit form lists its endpoints in the same order as the pathway edit form: start structure, end structure, start location, end location (#197).
