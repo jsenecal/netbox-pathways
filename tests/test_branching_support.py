@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from dcim.models import Site
-from django.contrib.gis.geos import LineString
+from django.contrib.gis.geos import LineString, Point
 from django.core.exceptions import ValidationError
 
 from netbox_pathways.branching import (
@@ -22,7 +22,7 @@ from netbox_pathways.branching import (
     start_merge,
     start_revert,
 )
-from netbox_pathways.models import CableSegment, Pathway, Structure
+from netbox_pathways.models import CableSegment, ConduitJunction, Pathway, Structure
 from netbox_pathways.views import MapView
 
 from .conftest import build_cable_with_terminations
@@ -172,6 +172,27 @@ def test_replayed_path_off_its_structure_is_refused_at_the_end(running):
     running.exists.return_value = False
     with pytest.raises(ValidationError, match="too far from the start structure"):
         _replay_path(conduit, off)
+
+
+@pytest.mark.django_db
+def test_replayed_branch_is_checked_again_when_its_trunk_is_dragged(running):
+    """A path that fitted its junction is refused if a structure then moves the trunk away (#216)."""
+    pole = make_pole("RJ-a", 0, 0)
+    other = make_pole("RJ-b", 100, 0)
+    trunk = make_conduit([(0, 0), (100, 0)], start_structure=pole, end_structure=other)
+    end = make_pole("RJ-c", 50, 100)
+    stub = make_conduit([(50, 0), (50, 100)], start_structure=other, end_structure=end)
+    junction = ConduitJunction.objects.create(
+        trunk_conduit=trunk, branch_conduit=stub, towards_structure=other, position_on_trunk=0.5
+    )
+    tee = make_conduit([(50, 0), (50, 100)], start_junction=junction, end_structure=end)
+
+    _replay_path(tee, [(50, 0), (60, 50), (50, 100)])
+    pole.geometry = Point(0, 40, srid=SRID)
+    pole.save()
+    assert coords(tee, refresh=True) == [(50, 0), (60, 50), (50, 100)]
+    with pytest.raises(ValidationError, match="too far from the start junction"):
+        Pathway.objects.get(pk=tee.pk).update_dependent_objects()
 
 
 @pytest.mark.django_db

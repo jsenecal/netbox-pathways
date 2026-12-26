@@ -95,18 +95,19 @@ def reanchor_structure(structure, old_geom):
                 placements[side] = move(old_geom, structure.geometry, end_point(pathway.geometry, side))
             _rewrite(pathway, placements)
             moved.append(pathway)
-        _cascade_junctions(moved, placed)
+        _cascade_junctions(moved, replay)
 
 
-def _cascade_junctions(moved, placed=frozenset()):
+def _cascade_junctions(moved, replay=None):
     """Drag branch conduit ends to the new position of their junction.
 
     A branch that moves may itself be a trunk for further junctions, so the
-    walk continues until no junction is left to visit. Pathways in `placed`
-    are passed through without being moved.
+    walk continues until no junction is left to visit. Pathways `replay` has
+    already placed stay put, and are checked again at its end.
     """
     from .models import ConduitJunction, Pathway
 
+    placed = replay.placed if replay else frozenset()
     visited = set()
     queue = [pathway for pathway in moved if pathway.pathway_type == "conduit"]
     while queue:
@@ -119,7 +120,9 @@ def _cascade_junctions(moved, placed=frozenset()):
                 Q(start_junction=junction) | Q(end_junction=junction), pathway_type="conduit", geometry__isnull=False
             )
             for branch in branches:
-                if branch.pk not in placed:
+                if branch.pk in placed:
+                    replay.unsettled.add(branch.pk)
+                else:
                     sides = [side for side in SIDES if getattr(branch, f"{side}_junction_id") == junction.pk]
                     _rewrite(branch, dict.fromkeys(sides, target))
                 queue.append(branch)
