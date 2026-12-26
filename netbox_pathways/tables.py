@@ -14,6 +14,15 @@ from .models import (
 )
 from .pathway_types import TYPE_SPECIFIC_FIELDS_ORDERED
 
+
+def _by_label(prefix=""):
+    """Sort keys matching a pathway or junction cell, which shows ``str(record)``.
+
+    That is the label, or ``#<pk>`` without one: blank labels sort first, by ID.
+    """
+    return (f"{prefix}label", f"{prefix}pk")
+
+
 _LINKED_RECORD = '<a href="{{ record.get_absolute_url }}">{{ record }}</a>'
 
 _MAP_BUTTON = (
@@ -77,11 +86,11 @@ class PathwayTable(NetBoxTable):
     pathway = tables.TemplateColumn(
         template_code=_LINKED_RECORD,
         verbose_name="Pathway",
-        order_by="pk",
+        order_by=_by_label(),
     )
     status = columns.ChoiceFieldColumn()
     pathway_type = columns.ChoiceFieldColumn()
-    parent = tables.Column(linkify=True)
+    parent = tables.Column(linkify=True, order_by=_by_label("parent__"))
     start_structure = tables.Column(linkify=True)
     end_structure = tables.Column(linkify=True)
     start_location = tables.Column(linkify=True)
@@ -101,8 +110,8 @@ class PathwayTable(NetBoxTable):
     configuration = columns.ChoiceFieldColumn()
     encasement_type = columns.ChoiceFieldColumn()
     material = columns.ChoiceFieldColumn()
-    start_junction = tables.Column(linkify=True)
-    end_junction = tables.Column(linkify=True)
+    start_junction = tables.Column(linkify=True, order_by=_by_label("start_junction__"))
+    end_junction = tables.Column(linkify=True, order_by=_by_label("end_junction__"))
     aerial_type = columns.ChoiceFieldColumn()
     warning_tape = columns.BooleanColumn()
     tracer_wire = columns.BooleanColumn()
@@ -152,10 +161,10 @@ class ConduitJunctionTable(NetBoxTable):
     junction = tables.TemplateColumn(
         template_code=_LINKED_RECORD,
         verbose_name="Junction",
-        order_by="pk",
+        order_by=_by_label(),
     )
-    trunk_conduit = tables.Column(linkify=True)
-    branch_conduit = tables.Column(linkify=True)
+    trunk_conduit = tables.Column(linkify=True, order_by=_by_label("trunk_conduit__"))
+    branch_conduit = tables.Column(linkify=True, order_by=_by_label("branch_conduit__"))
     towards_structure = tables.Column(linkify=True)
     actions = columns.ActionsColumn(actions=("edit", "delete"))
 
@@ -182,7 +191,7 @@ class ConduitJunctionTable(NetBoxTable):
 
 class CableSegmentTable(NetBoxTable):
     cable = tables.Column(linkify=True)
-    pathway = tables.Column(linkify=True)
+    pathway = tables.Column(linkify=True, order_by=_by_label("pathway__"))
     actions = columns.ActionsColumn(actions=("edit", "delete"))
 
     class Meta(NetBoxTable.Meta):
@@ -229,7 +238,7 @@ class SiteGeometryTable(NetBoxTable):
 
 
 class PathwayLocationTable(NetBoxTable):
-    pathway = tables.Column(linkify=True)
+    pathway = tables.Column(linkify=True, order_by=_by_label("pathway__"))
     site = tables.Column(linkify=True)
     location = tables.Column(linkify=True)
     actions = columns.ActionsColumn(actions=("edit", "delete"))
