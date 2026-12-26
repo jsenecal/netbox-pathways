@@ -48,6 +48,7 @@ migrations on a 0.4.x database.
 
 ### Fixed
 
+- The map's pathway layer ran two extra queries per drawn line to read each line's endpoint anchors, which it deferred: a viewport of 2,000 duct banks took about 4,000 queries. The anchors now load with the page, so the query count no longer grows with the number of lines.
 - The generic Pathways list (`/plugins/pathways/pathways/`) no longer returns HTTP 500 (`NoReverseMatch: pathway_edit`) (#167). It is now the list for every pathway type, with edit and delete row actions.
 - REST API: every plugin model now returns and accepts `custom_fields`; they were omitted and writes silently discarded. Nested structure representations now include `name`. (#214)
 - Bulk edit of structures and planned routes no longer preselects status or structure type, which overwrote every selected object; structure type can now be cleared. (#231)
