@@ -21,6 +21,7 @@ nav = [
     { "How Pathway Ends Attach" = "user-guide/attachment.md" },
     { "Cable Routing" = "user-guide/cable-routing.md" },
     { "Interactive Map" = "user-guide/interactive-map.md" },
+    { "Working in Branches" = "user-guide/branching.md" },
     { "Pull Sheets" = "user-guide/pull-sheets.md" },
     { "QGIS Integration" = "user-guide/qgis-integration.md" },
   ] },

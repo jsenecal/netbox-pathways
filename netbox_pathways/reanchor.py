@@ -20,6 +20,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from .attachment import refresh_anchors
+from .branching import current_replay
 from .landing import attaches, end_point, landing_on, relocate, translate, with_end
 from .registry import LOCATION_IDENTITY_ACCESSOR
 
@@ -70,10 +71,21 @@ def with_anchors_loaded(pathways, with_path=True):
 
 
 def reanchor_structure(structure, old_geom):
-    """Move every pathway end anchored to `structure` from `old_geom` to its geometry."""
+    """Move every pathway end anchored to `structure` from `old_geom` to its geometry.
+
+    While a netbox-branching merge or revert replays, a pathway whose logged
+    path is already written stays put: it was drawn for where the structure is
+    going, not for `old_geom`.
+    """
+    replay = current_replay()
+    placed = replay.placed if replay else frozenset()
     with transaction.atomic():
         moved = []
         for pathway in with_anchors_loaded(pathways_anchored_to(structure)):
+            if pathway.pk in placed:
+                replay.unsettled.add(pathway.pk)
+                moved.append(pathway)
+                continue
             placements = {}
             for side in SIDES:
                 if getattr(pathway.anchor_structure(side), "pk", None) != structure.pk:
@@ -83,17 +95,19 @@ def reanchor_structure(structure, old_geom):
                 placements[side] = move(old_geom, structure.geometry, end_point(pathway.geometry, side))
             _rewrite(pathway, placements)
             moved.append(pathway)
-        _cascade_junctions(moved)
+        _cascade_junctions(moved, replay)
 
 
-def _cascade_junctions(moved):
+def _cascade_junctions(moved, replay=None):
     """Drag branch conduit ends to the new position of their junction.
 
     A branch that moves may itself be a trunk for further junctions, so the
-    walk continues until no junction is left to visit.
+    walk continues until no junction is left to visit. Pathways `replay` has
+    already placed stay put, and are checked again at its end.
     """
     from .models import ConduitJunction, Pathway
 
+    placed = replay.placed if replay else frozenset()
     visited = set()
     queue = [pathway for pathway in moved if pathway.pathway_type == "conduit"]
     while queue:
@@ -106,9 +120,11 @@ def _cascade_junctions(moved):
                 Q(start_junction=junction) | Q(end_junction=junction), pathway_type="conduit", geometry__isnull=False
             )
             for branch in branches:
-                _rewrite(
-                    branch, {side: target for side in SIDES if getattr(branch, f"{side}_junction_id") == junction.pk}
-                )
+                if branch.pk in placed:
+                    replay.unsettled.add(branch.pk)
+                else:
+                    sides = [side for side in SIDES if getattr(branch, f"{side}_junction_id") == junction.pk]
+                    _rewrite(branch, dict.fromkeys(sides, target))
                 queue.append(branch)
 
 

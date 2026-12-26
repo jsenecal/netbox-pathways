@@ -3,7 +3,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.gis.db.models.functions import Length
 from django.db import transaction
-from django.db.models import Count, Exists, F, OuterRef, Sum
+from django.db.models import Count, Exists, OuterRef, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -1829,10 +1829,7 @@ class CableRoutingAddSegmentView(CableRoutingMixin, LoginRequiredMixin, Permissi
         if after_sequence:
             sequence = after_sequence + 1
             with transaction.atomic():
-                models.CableSegment.objects.filter(
-                    cable=cable,
-                    sequence__gte=sequence,
-                ).update(sequence=F("sequence") + 1)
+                models.CableSegment.objects.make_room(cable, sequence)
                 seg = models.CableSegment(cable=cable, pathway=pathway, sequence=sequence)
                 seg.save()
         else:

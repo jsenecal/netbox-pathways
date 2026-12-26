@@ -244,6 +244,36 @@ class TestAddSegmentPost:
         seg2.refresh_from_db()
         assert seg2.sequence == 3
 
+    def test_insert_ahead_of_several_segments(self, factory, admin_user, linear_topology):
+        """Every later segment moves on by one, and each move is change-logged (#215)."""
+        import uuid
+
+        from core.models import ObjectChange
+        from dcim.models import Cable
+        from netbox.context_managers import event_tracking
+
+        from netbox_pathways.views import CableRoutingAddSegmentView
+
+        cable = Cable.objects.create(label="CR-add-many")
+        first, *later = [
+            CableSegment.objects.create(cable=cable, pathway=linear_topology["p1"], sequence=i) for i in (1, 2, 3, 4)
+        ]
+        request = factory.post("/", data={"pathway": str(linear_topology["p2"].pk), "after_sequence": "1"})
+        request.user = admin_user
+        request.id = uuid.uuid4()
+
+        with event_tracking(request):
+            CableRoutingAddSegmentView().post(request, cable_pk=cable.pk)
+
+        segments = list(CableSegment.objects.filter(cable=cable).order_by("sequence"))
+        assert [s.sequence for s in segments] == [1, 2, 3, 4, 5]
+        assert [segments[0], *segments[2:]] == [first, *later]
+        moves = {
+            change.changed_object_id: (change.prechange_data["sequence"], change.postchange_data["sequence"])
+            for change in ObjectChange.objects.filter(request_id=request.id, action="update")
+        }
+        assert moves == {segment.pk: (i, i + 1) for i, segment in enumerate(later, start=2)}
+
 
 # ---------------------------------------------------------------------------
 # CableRoutingDeleteSegmentView.post

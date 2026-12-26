@@ -3,7 +3,7 @@
 import pytest
 from dcim.models import Location, Site
 
-from netbox_pathways.models import Pathway, SiteGeometry
+from netbox_pathways.models import Pathway, SiteGeometry, Structure
 from tests.helpers import make_building, make_conduit, make_pole
 
 
@@ -98,3 +98,40 @@ def test_refresh_resolves_each_location_once(plant, django_assert_max_num_querie
 
     with django_assert_max_num_queries(20):
         refresh_for_site(plant["site"].pk)
+
+
+def test_raw_saves_refresh_what_they_link(plant):
+    """Merges and fixtures create objects without calling save() (#217)."""
+    conduit = plant["C"]
+    plant["site_geometry"].delete()
+    assert _start_anchor(conduit) is None
+
+    SiteGeometry(site=plant["site"], structure=plant["B"]).save_base(raw=True)
+    assert _start_anchor(conduit) == plant["B"]
+
+    riser = Structure(name="Riser", location=plant["floor"], geometry=plant["B"].geometry)
+    riser.save_base(raw=True)
+    assert _start_anchor(conduit) == riser
+
+    # A pathway comes with the anchors of wherever it was exported.
+    copy = Pathway(
+        pathway_type="conduit",
+        geometry=conduit.geometry,
+        start_location=plant["room"],
+        end_structure=conduit.end_structure,
+        start_anchor=plant["B"],
+        end_anchor=conduit.end_structure,
+    )
+    copy.save_base(raw=True)
+    assert _start_anchor(copy) == riser
+
+
+def test_raw_pathway_loaded_before_its_structure_keeps_its_anchor(plant):
+    """A fixture may hold a pathway ahead of the structure it names (#217)."""
+    late = make_pole("Late", 0, 0)
+    pk = late.pk
+    late.delete()
+    pathway = Pathway(pathway_type="conduit", start_structure_id=pk, start_anchor_id=pk)
+    pathway.save_base(raw=True)
+    assert Pathway.objects.get(pk=pathway.pk).start_anchor_id == pk
+    Structure(pk=pk, name="Late", geometry=late.geometry).save_base(raw=True)
