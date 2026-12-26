@@ -50,6 +50,10 @@ migrations on a 0.4.x database.
 
 - The map's pathway layer ran two extra queries per drawn line to read each line's endpoint anchors, which it deferred: a viewport of 2,000 duct banks took about 4,000 queries. The anchors now load with the page, so the query count no longer grows with the number of lines.
 - The generic Pathways list (`/plugins/pathways/pathways/`) no longer returns HTTP 500 (`NoReverseMatch: pathway_edit`) (#167). It is now the list for every pathway type, with edit and delete row actions.
+- REST API: every plugin model now returns and accepts `custom_fields`; they were omitted and writes silently discarded. Nested structure representations now include `name`. (#214)
+- Bulk edit of structures and planned routes no longer preselects status or structure type, which overwrote every selected object; structure type can now be cleared. (#231)
+- Table columns showing a pathway or conduit junction now sort by label (unlabelled ones first, by ID) instead of by ID. (#226)
+- Map: the marker standing in for a small polygon structure is no longer misplaced by tens of metres or more. (#221)
 - `installed_by_id` filters every pathway type (#175).
 - `import_geodata` imports features again on Django 6; every row failed with "property 'coord_dim' of 'LineString' object has no setter".
 - The "Show on Map" button selects the drawn container a pathway runs in, and is hidden when nothing is drawn for it (a tray, or a conduit in a raceway).
