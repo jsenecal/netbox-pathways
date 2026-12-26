@@ -48,6 +48,7 @@ migrations on a 0.4.x database.
 
 ### Fixed
 
+- The map's pathway layer ran two extra queries per drawn line to read each line's endpoint anchors, which it deferred: a viewport of 2,000 duct banks took about 4,000 queries. The anchors now load with the page, so the query count no longer grows with the number of lines.
 - The generic Pathways list (`/plugins/pathways/pathways/`) no longer returns HTTP 500 (`NoReverseMatch: pathway_edit`) (#167). It is now the list for every pathway type, with edit and delete row actions.
 - `installed_by_id` filters every pathway type (#175).
 - `import_geodata` imports features again on Django 6; every row failed with "property 'coord_dim' of 'LineString' object has no setter".

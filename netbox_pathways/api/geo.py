@@ -383,6 +383,10 @@ class PathwayGeoViewSet(BboxFilterMixin, ReadOnlyModelViewSet):
             "label",
             "pathway_type",
             "geometry",
+            # Serialized as ids on every feature; deferring them costs two
+            # queries per feature.
+            "start_anchor",
+            "end_anchor",
         )
         .annotate(_geo_length=Length("geometry"))
         .order_by("pk")
