@@ -24,6 +24,7 @@ from django.contrib.gis.geos import Point, Polygon
 from django.core.exceptions import FieldDoesNotExist
 from django.db.models import Case, CharField, Count, F, FloatField, Func, Max, OuterRef, Q, Subquery, Value, When
 from django.shortcuts import get_object_or_404
+from netbox.plugins import get_plugin_config
 from rest_framework import serializers as drf_serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -41,7 +42,29 @@ from ..pathway_types import DRAWN_TYPES_ORDERED
 
 logger = logging.getLogger(__name__)
 
-MAX_GEO_RESULTS = 2000
+
+def max_geo_results():
+    """Most features a layer endpoint returns (the ``max_geo_results`` setting).
+
+    Over it the endpoint refuses (see ``too_many_response``) rather than send
+    a subset that would look complete. Read per request so a settings change
+    needs no code reload.
+    """
+    return int(get_plugin_config("netbox_pathways", "max_geo_results"))
+
+
+def too_many_response(count, etag=None):
+    """An empty FeatureCollection saying the request matched ``count`` features, over the cap.
+
+    A truncated list draws an arbitrary subset that cannot be told apart
+    from the whole layer, so an over-full request gets nothing and an
+    explicit marker the map turns into a "zoom in" hint. Status 200 with an
+    ETag, so a client caches and revalidates it like any other answer.
+    """
+    response = Response({"type": "FeatureCollection", "features": [], "too_many": True, "count": count})
+    if etag:
+        response["ETag"] = etag
+    return response
 
 
 def _parse_bbox_wgs84(value):
@@ -202,9 +225,9 @@ class BboxFilterMixin:
     Filter queryset by bounding box via ``?bbox=west,south,east,north`` (WGS84).
     Annotates a ``geo_4326`` field with the geometry transformed to WGS84.
 
-    The result cap (MAX_GEO_RESULTS) is applied in ``list()`` rather than
-    ``get_queryset()`` so that DRF's filter backends (e.g. ``?q=``) can
-    still filter the queryset before slicing.
+    The result cap (``max_geo_results()``) is checked in ``list()`` rather than
+    ``get_queryset()`` so that DRF's filter backends (e.g. ``?q=``) narrow
+    the queryset before it is counted.
     """
 
     bbox_geo_field = "geometry"  # native geometry column name
@@ -225,24 +248,31 @@ class BboxFilterMixin:
         qs = _exclude_status(qs, _parse_exclude_status(self.request))
         return self._apply_bbox(qs)
 
-    def _etag_for_queryset(self, queryset):
-        """Lightweight ETag from max(last_updated) + count."""
+    def _etag_and_count(self, queryset):
+        """Lightweight ETag from max(last_updated) + count, and that count."""
         t, c = _etag_components(queryset)
-        return hashlib.md5(f"{t}:{c}".encode(), usedforsecurity=False).hexdigest()
+        return hashlib.md5(f"{t}:{c}".encode(), usedforsecurity=False).hexdigest(), c
+
+    def _over_cap_response(self, queryset, count, etag):
+        """Answer a request over the result cap; endpoints override to aggregate instead."""
+        return too_many_response(count, etag)
+
+    def _features_response(self, queryset, etag):
+        serializer = self.get_serializer(queryset, many=True)
+        response = Response(serializer.data)
+        response["ETag"] = etag
+        return response
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
 
         # ETag: cheap aggregate check before expensive serialization
-        etag = self._etag_for_queryset(queryset)
+        etag, count = self._etag_and_count(queryset)
         if request.META.get("HTTP_IF_NONE_MATCH") == etag:
             return Response(status=304)
-
-        # Apply the result cap after ETag check
-        serializer = self.get_serializer(queryset[:MAX_GEO_RESULTS], many=True)
-        response = Response(serializer.data)
-        response["ETag"] = etag
-        return response
+        if count > max_geo_results():
+            return self._over_cap_response(queryset, count, etag)
+        return self._features_response(queryset, etag)
 
 
 # --- Map filterset ---
@@ -298,21 +328,12 @@ class StructureGeoViewSet(BboxFilterMixin, ReadOnlyModelViewSet):
     bbox_geo_field = "geometry"
     pagination_class = None
 
-    def list(self, request, *args, **kwargs):
+    def _over_cap_response(self, queryset, count, etag):
+        # With a zoom, over the cap clusters instead of refusing
         zoom = self._parse_zoom()
-        if zoom is not None:
-            qs = self.filter_queryset(self.get_queryset())
-            # ETag check before expensive count/serialize
-            etag = self._etag_for_queryset(qs)
-            if request.META.get("HTTP_IF_NONE_MATCH") == etag:
-                return Response(status=304)
-            if qs.count() > MAX_GEO_RESULTS:
-                return self._clustered_response(qs, zoom, etag)
-            serializer = self.get_serializer(qs[:MAX_GEO_RESULTS], many=True)
-            response = Response(serializer.data)
-            response["ETag"] = etag
-            return response
-        return super().list(request, *args, **kwargs)
+        if zoom is None:
+            return super()._over_cap_response(queryset, count, etag)
+        return self._clustered_response(queryset, zoom, etag)
 
     def _parse_zoom(self):
         try:
@@ -324,7 +345,7 @@ class StructureGeoViewSet(BboxFilterMixin, ReadOnlyModelViewSet):
         # ``qs`` is the same filtered queryset the plain branch serializes
         # (bbox, status exclusion, and filterset params such as ``occupied``
         # all applied), so cluster counts always agree with the points the
-        # client gets after zooming in. Aggregation ignores the result cap.
+        # client gets after zooming in. Aggregation is not bound by the cap.
         grid_size = _grid_size_for_zoom(zoom)
         geo_expr = Transform("geometry", LEAFLET_SRID)
         clusters = (
@@ -441,13 +462,17 @@ def _info_layers(user):
 # Per-layer thresholds the frontend uses to gate rendering. ``cluster`` (when
 # present) is the count above which client-side clustering switches on;
 # ``hide`` is the count above which the layer is skipped entirely and its
-# toggle dimmed. Admins override with PLUGINS_CONFIG['netbox_pathways']
-# ['map_thresholds'][<layer_key>] = {...} -- shallow per-layer merge.
-DEFAULT_MAP_THRESHOLDS = {
-    "structures": {"cluster": 200, "hide": 5000},
-    **{PATHWAY_LAYER_KEYS[t]: {"hide": 500} for t in DRAWN_TYPES_ORDERED},
-    "circuits": {"hide": 500},
-}
+# toggle dimmed. A pathway layer hides only past the result cap, the point
+# where its endpoint would refuse anyway. Admins override with
+# PLUGINS_CONFIG['netbox_pathways']['map_thresholds'][<layer_key>] = {...}
+# -- shallow per-layer merge.
+def _default_thresholds():
+    cap = max_geo_results()
+    return {
+        "structures": {"cluster": 200, "hide": 5000},
+        **{PATHWAY_LAYER_KEYS[t]: {"hide": cap} for t in DRAWN_TYPES_ORDERED},
+        "circuits": {"hide": 500},
+    }
 
 
 def _resolved_thresholds():
@@ -459,7 +484,7 @@ def _resolved_thresholds():
         if hasattr(settings, "PLUGINS_CONFIG")
         else {}
     )
-    return {key: overrides.get(key, default) for key, default in DEFAULT_MAP_THRESHOLDS.items()}
+    return {key: overrides.get(key, default) for key, default in _default_thresholds().items()}
 
 
 def _external_reference_layers():

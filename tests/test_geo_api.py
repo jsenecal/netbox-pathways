@@ -254,7 +254,7 @@ class TestStructureGeoAPI:
 
     def test_zoom_param_below_cap_returns_features_with_etag(self, api_client, structures):
         """The zoom branch of StructureGeoViewSet.list dispatches between plain
-        features and clustering; under MAX_GEO_RESULTS it must return the
+        features and clustering; under the result cap it must return the
         features themselves, ETag intact."""
         resp = api_client.get("/api/plugins/pathways/geo/structures/?zoom=10", format="json")
         assert resp.status_code == 200
@@ -270,12 +270,10 @@ class TestStructureGeoAPI:
         )
         assert resp2.status_code == 304
 
-    def test_zoom_above_cap_returns_clusters(self, api_client, structures, monkeypatch):
-        """Over MAX_GEO_RESULTS the zoom branch aggregates into grid clusters;
+    def test_zoom_above_cap_returns_clusters(self, api_client, structures, geo_cap):
+        """Over the result cap the zoom branch aggregates into grid clusters;
         every structure must be accounted for in the cluster counts."""
-        from netbox_pathways.api import geo as geo_module
-
-        monkeypatch.setattr(geo_module, "MAX_GEO_RESULTS", 2)
+        geo_cap(2)
         resp = api_client.get("/api/plugins/pathways/geo/structures/?zoom=8", format="json")
         assert resp.status_code == 200
         data = resp.json()
@@ -333,6 +331,41 @@ class TestPathwayGeoAPI:
             assert len(resp.json()["features"]) == total
             counts.append(len(ctx.captured_queries))
         assert counts[0] == counts[1]
+
+
+# ---------------------------------------------------------------------------
+# GeoJSON API -- result cap: refuse rather than truncate
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestGeoResultCap:
+    """Over the result cap a layer endpoint returns no features and says so,
+    instead of an arbitrary subset that looks complete on the map."""
+
+    def test_over_cap_refuses_with_count(self, api_client, conduits, geo_cap):
+        geo_cap(len(conduits) - 1)
+        resp = api_client.get("/api/plugins/pathways/geo/pathways/", format="json")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["features"] == []
+        assert data["too_many"] is True
+        assert data["count"] == len(conduits)
+        # Cached like any other answer, so a client revalidates instead of refetching
+        assert resp["ETag"]
+
+    def test_at_cap_returns_every_feature(self, api_client, conduits, geo_cap):
+        geo_cap(len(conduits))
+        data = api_client.get("/api/plugins/pathways/geo/pathways/", format="json").json()
+        assert len(data["features"]) == len(conduits)
+        assert "too_many" not in data
+
+    def test_structures_without_zoom_refuse_over_cap(self, api_client, structures, geo_cap):
+        """Without ``zoom`` there is no cluster fallback, so structures refuse too."""
+        geo_cap(1)
+        data = api_client.get("/api/plugins/pathways/geo/structures/", format="json").json()
+        assert data["features"] == []
+        assert data["count"] == len(structures)
 
 
 # ---------------------------------------------------------------------------
@@ -434,13 +467,11 @@ class TestExcludeStatus:
 
 @pytest.mark.django_db
 class TestOccupiedParam:
-    def test_cluster_counts_respect_occupied(self, api_client, structures, occupied_conduit, monkeypatch):
+    def test_cluster_counts_respect_occupied(self, api_client, structures, occupied_conduit, geo_cap):
         """The clustered branch must aggregate the same filtered queryset the
         plain branch serializes, or cluster counts disagree with the points
         rendered after zooming in. Regression scope: issue #112."""
-        from netbox_pathways.api import geo as geo_module
-
-        monkeypatch.setattr(geo_module, "MAX_GEO_RESULTS", 1)
+        geo_cap(1)
         resp = api_client.get("/api/plugins/pathways/geo/structures/?zoom=8&occupied=true", format="json")
         assert resp.status_code == 200
         data = resp.json()
@@ -557,8 +588,19 @@ class TestMapInfoAPI:
         assert "thresholds" in data
         t = data["thresholds"]
         assert t["structures"] == {"cluster": 200, "hide": 5000}
-        for key in ("conduit_banks", "conduits", "aerial_spans", "direct_buried", "submarine", "circuits"):
-            assert t[key] == {"hide": 500}
+        # A pathway layer is withheld only when the endpoint could not draw it whole
+        for key in ("conduit_banks", "conduits", "aerial_spans", "direct_buried", "submarine"):
+            assert t[key] == {"hide": 2000}
+        assert t["circuits"] == {"hide": 500}
+
+    def test_pathway_hide_follows_configured_cap(self, api_client, structures, geo_cap):
+        """An operator who changes ``max_geo_results`` moves the pathway hide
+        point with it, so the map withholds a layer exactly where its endpoint
+        would start refusing."""
+        geo_cap(750)
+        t = api_client.get(self.URL, format="json").json()["thresholds"]
+        assert t["conduits"] == {"hide": 750}
+        assert t["circuits"] == {"hide": 500}
 
     def test_plugin_config_threshold_override(self, api_client, structures, settings):
         # Shallow-merged per-layer key
@@ -574,7 +616,7 @@ class TestMapInfoAPI:
         assert t["conduit_banks"] == {"hide": 1500}
         # Other layers keep their defaults
         assert t["structures"] == {"cluster": 200, "hide": 5000}
-        assert t["conduits"] == {"hide": 500}
+        assert t["conduits"] == {"hide": 2000}
 
     def test_external_reference_layer_counted(self, api_client, conduits):
         from netbox_pathways.registry import LayerStyle, MapLayerRegistration, registry

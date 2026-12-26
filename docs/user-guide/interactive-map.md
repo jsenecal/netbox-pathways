@@ -102,8 +102,13 @@ Defaults (override in `PLUGINS_CONFIG['netbox_pathways']['map_thresholds']`):
 | Layer | Below `cluster` (structures only) | Above `cluster` | Above `hide` |
 | --- | --- | --- | --- |
 | Structures (`cluster: 200`, `hide: 5000`) | individual markers | client-side clusters | server-side clusters; all support layers hidden |
-| Conduit Banks (`hide: 500`) | rendered | -- | hidden, count shown on toggle |
-| Conduits / Aerial Spans / Direct Buried / Submarine / Circuits (`hide: 500`) | rendered | -- | hidden, count shown on toggle |
+| Conduit Banks / Conduits / Aerial Spans / Direct Buried / Submarine (`hide`: `max_geo_results`, default 2000) | rendered | -- | hidden, count shown on toggle |
+| Circuits (`hide: 500`) | rendered | -- | hidden, count shown on toggle |
+
+The pathway layers default to hiding only above `max_geo_results` (2000
+unless configured), the most features a GeoJSON request returns (see below),
+so a layer is withheld only when it
+genuinely cannot be drawn whole.
 
 When the structures layer crosses either threshold (client cluster or server cluster), the supporting infrastructure layers are suppressed regardless of their own counts: at that density a single highlighted line cannot be matched back to a clustered structure marker, so the whole set is hidden until you zoom in. Reference-mode external layers participate in the same gating, using their `max_features` registration value (default 500).
 
@@ -118,6 +123,17 @@ To keep the gating logic from making the map feel laggy, the frontend uses three
 | At or above `map_skip_info_zoom` (default 17) | Render every enabled layer directly. The viewport is too small to plausibly cross any hide/cluster threshold, so the gate is skipped. | None |
 
 Set `PLUGINS_CONFIG['netbox_pathways']['map_skip_info_zoom']` to raise or lower the skip-info threshold for deployments with unusual feature density.
+
+### Never a partial layer
+
+Whatever the zoom band, a layer request that matches more than `max_geo_results`
+(default 2000) features is refused by the server rather than cut short, so the map never draws an
+arbitrary subset that looks like the whole layer. A refused layer draws
+nothing; its toggle dims and shows the in-view count, the same as a layer
+hidden by `/info`, and zooming in brings it back. This is the backstop for
+the skip-info band, where no `/info` count is taken. The map fetches a
+padded area around the viewport to make panning smooth; when that padded
+area is refused it retries the visible viewport alone before giving up.
 
 ### Sidebar
 

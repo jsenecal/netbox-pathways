@@ -224,6 +224,13 @@ class TestExternalLayerGeoView:
         assert resp.status_code == 200
         assert resp.json()["features"] == []
 
+    def test_over_cap_refuses_instead_of_truncating(self, api_client, conduit, ext_layer, geo_cap):
+        geo_cap(0)
+        data = api_client.get(self.URL).json()
+        assert data["features"] == []
+        assert data["too_many"] is True
+        assert data["count"] == 1
+
 
 @pytest.mark.django_db
 class TestLocationGeometryResolution:

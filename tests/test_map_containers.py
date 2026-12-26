@@ -131,7 +131,7 @@ class TestContainersFilter:
         assert set(_geo(client, pathway_type="submarine", containers="true")) == {"Cont-Submarine"}
         info = client.get("/api/plugins/pathways/geo/info/", {"format": "json"}).json()
         assert info["counts"]["submarine"] == 1
-        assert info["thresholds"]["submarine"] == {"hide": 500}
+        assert info["thresholds"]["submarine"] == {"hide": 2000}
 
     def test_info_counts_only_containers(self, plant, admin_user):
         counts = api_client_for(admin_user).get("/api/plugins/pathways/geo/info/", {"format": "json"}).json()["counts"]
