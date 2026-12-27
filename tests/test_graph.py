@@ -209,18 +209,12 @@ class TestPathwayGraph:
 
 
 # ---------------------------------------------------------------------------
-# build_topology branches: location endpoints, junctions, start==end skip, cache
+# build_topology branches: location endpoints, junctions, start==end skip
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
 class TestBuildTopology:
-    @pytest.fixture(autouse=True)
-    def _clear_cache(self):
-        PathwayGraph._topo_cache = None
-        yield
-        PathwayGraph._topo_cache = None
-
     @pytest.fixture
     def srid(self):
         return get_srid()
@@ -366,15 +360,8 @@ class TestBuildTopology:
         if ("structure", s.pk) in topo.graph:
             assert topo.graph.degree(("structure", s.pk)) == 0
 
-    def test_build_topology_cache_returns_same_instance(self, srid):
-        """A second call within TTL returns the cached instance (line 87)."""
-        Structure.objects.create(name="cache-s", geometry=Point(0, 0, srid=srid))
-        first = PathwayGraph.build_topology()
-        second = PathwayGraph.build_topology()
-        assert first is second
-
-    def test_build_topology_with_qs_bypasses_cache(self, srid):
-        """Passing pathway_qs bypasses the cache entirely (use_cache=False branch)."""
+    def test_build_topology_with_qs(self, srid):
+        """Passing pathway_qs limits the graph to those pathways."""
         s1 = Structure.objects.create(name="qs-s1", geometry=Point(0, 0, srid=srid))
         s2 = Structure.objects.create(name="qs-s2", geometry=Point(0.01, 0.01, srid=srid))
         pw = Pathway.objects.create(
@@ -390,8 +377,6 @@ class TestBuildTopology:
         topo_filtered = PathwayGraph.build_topology(pathway_qs=qs)
         # Filtered topology has just this one edge
         assert topo_filtered.graph.number_of_edges() == 1
-        # And no cache was populated by this call
-        assert PathwayGraph._topo_cache is None
 
     def test_build_topology_junction_edges(self, srid):
         """Conduits with junction endpoints add junction-keyed edges (lines 144-149).
@@ -675,12 +660,7 @@ class TestBatchResolveNodes:
 
 @pytest.mark.django_db
 class TestShortestPathMulti:
-    """Find a route between two sets of candidate nodes in one traversal.
-
-    A synthetic super-source would have to mutate the graph, and
-    build_topology() caches it in a class attribute for five minutes, so the
-    graph is shared between requests. multi_source_dijkstra does not mutate.
-    """
+    """Find a route between two sets of candidate nodes in one traversal."""
 
     def test_picks_the_cheapest_source_target_pair(self):
         graph = PathwayGraph()
@@ -709,10 +689,3 @@ class TestShortestPathMulti:
         graph = PathwayGraph()
         graph.graph.add_edge(("structure", 1), ("structure", 2), weight=1, pathway_id=11)
         assert graph.shortest_path_multi([("structure", 1)], [("structure", 1)]) is None
-
-    def test_does_not_mutate_the_graph(self):
-        graph = PathwayGraph()
-        graph.graph.add_edge(("structure", 1), ("structure", 2), weight=1, pathway_id=11)
-        before = graph.node_count
-        graph.shortest_path_multi([("structure", 1)], [("structure", 2)])
-        assert graph.node_count == before

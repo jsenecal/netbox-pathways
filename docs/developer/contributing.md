@@ -45,6 +45,11 @@ by pytest; tests always run without branching. Set `NETBOX_BRANCHING=false` in
 `.devcontainer/env/local.env` to turn branching off for `runserver` and the
 worker as well.
 
+`tests/test_branching_operations.py` provisions real branches and merges,
+reverts and syncs them. It is skipped wherever netbox-branching is not
+enabled, so it runs in the CI lane that loads netbox-branching, not in the
+devcontainer.
+
 ## Code Style
 
 ### Python

@@ -106,7 +106,8 @@ when:
 - a structure's *Location* is set, changed or cleared;
 - a structure is deleted (its ends fall back up the rule);
 - a site's Site Geometry structure is linked or unlinked;
-- a location moves to another parent or site.
+- a location moves to another parent or site;
+- a netbox-branching merge, revert or sync does any of these.
 
 Writes that bypass NetBox's normal save -- queryset `update()`, raw SQL, a
 restored database dump -- can leave the stored answer stale.

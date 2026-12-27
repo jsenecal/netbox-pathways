@@ -1,5 +1,5 @@
 from circuits.models import Circuit
-from dcim.models import Cable, Location, Site
+from dcim.models import Cable, CableTermination, Location, Site
 from django.conf import settings
 from django.contrib.gis.db import models
 from django.contrib.gis.db.models.functions import Length
@@ -17,6 +17,7 @@ from utilities.querysets import RestrictedQuerySet
 
 from .attachment import anchor_geometry as resolve_anchor_geometry
 from .attachment import refresh_for_locations, refresh_for_site, resolve_anchor
+from .branching import current_replay
 from .choices import (
     AerialTypeChoices,
     BankFaceChoices,
@@ -42,6 +43,8 @@ from .pathway_types import (
 )
 
 ENDPOINT_TOLERANCE = 1.0
+# Landing an end that already sits on its structure moves it by rounding only.
+REPLAY_TOLERANCE = 1e-6
 
 
 class Structure(NetBoxModel):
@@ -797,6 +800,14 @@ class Pathway(LtreeModel, NetBoxModel):
             self.check_endpoints_present()
         # Ambiguous sides first: straighten() would silently prefer the structure.
         self.check_one_endpoint_kind()
+        replay = current_replay()
+        if replay is not None and self.geometry:
+            self._place_logged_ends(replay)
+        else:
+            self.place_ends()
+
+    def place_ends(self):
+        """Land both ends on what they are attached to; raise if one is not on it."""
         if self.spec.derives_geometry:
             self.straighten()
         if not self.geometry:
@@ -812,6 +823,44 @@ class Pathway(LtreeModel, NetBoxModel):
             geom, kind = self.anchor_geometry(side)
             if geom is not None and not self.is_indoor_end(side, geom):
                 self._snap_geometry_end(side, geom, kind)
+
+    def _place_logged_ends(self, replay):
+        """Take the path a merge or revert replays as it is.
+
+        The structures it hangs from may still have to move to where they were
+        when the path was logged. Landing the ends now would bend the path to
+        the wrong position, so a path that does not fit yet is kept unchanged
+        and settled at the end of the operation.
+        """
+        logged = self.geometry
+        stored = Pathway.objects.filter(pk=self.pk).values_list("geometry", flat=True).first()
+        if stored is None or not stored.equals_exact(logged):
+            replay.placed.add(self.pk)
+        try:
+            self.place_ends()
+            fits = self.geometry.equals_exact(logged, REPLAY_TOLERANCE)
+        except ValidationError:
+            fits = False
+        self.geometry = logged
+        if fits:
+            replay.unsettled.discard(self.pk)
+        else:
+            replay.unsettled.add(self.pk)
+
+    def update_dependent_objects(self):
+        """Settle a path whose check was put off; netbox-branching calls this last."""
+        replay = current_replay()
+        if replay is None or self.pk not in replay.unsettled:
+            return
+        logged = self.geometry
+        try:
+            self.place_ends()
+        except ValidationError as exc:
+            raise ValidationError([f"Pathway {self}: {message}" for message in exc.messages]) from exc
+        if not self.geometry.equals_exact(logged, REPLAY_TOLERANCE):
+            Pathway.objects.filter(pk=self.pk).update(geometry=self.geometry)
+
+    update_dependent_objects.alters_data = True
 
     def check_containment(self):
         """Enforce the containment rule from pathway_types.py.
@@ -913,8 +962,12 @@ class Pathway(LtreeModel, NetBoxModel):
         """
         ids = []
         for side in ("start", "end"):
+            if structure_id := getattr(self, f"{side}_structure_id", None):
+                # Named directly, and possibly not in the database yet when loading a fixture.
+                ids.append(structure_id)
+                continue
             location_id = getattr(self, f"{side}_location_id", None)
-            if memo is None or location_id is None or getattr(self, f"{side}_structure_id", None):
+            if memo is None or location_id is None:
                 ids.append(getattr(self.anchor_structure(side), "pk", None))
                 continue
             if location_id not in memo:
@@ -1159,6 +1212,9 @@ class PathwayLocation(NetBoxModel):
             raise ValidationError("At least one of site or location is required")
 
 
+UNTERMINATED_CABLE = "Cable must have both A and B terminations before routing."
+
+
 class CableSegmentQuerySet(RestrictedQuerySet):
     def route_of(self, cable):
         """`cable`'s segments in route order, with each pathway and its endpoints loaded.
@@ -1176,6 +1232,19 @@ class CableSegmentQuerySet(RestrictedQuerySet):
             )
             .order_by("sequence")
         )
+
+    def make_room(self, cable, sequence, count=1):
+        """Move `cable`'s segments from `sequence` on back by `count` places.
+
+        Last segment first, one save at a time: the database checks that a
+        sequence is unique row by row, so each segment needs its new place
+        free when it moves, and each move must be change-logged for a
+        netbox-branching merge to replay it.
+        """
+        for segment in self.filter(cable=cable, sequence__gte=sequence).order_by("-sequence"):
+            segment.snapshot()
+            segment.sequence += count
+            segment.save()
 
 
 class CableSegment(NetBoxModel):
@@ -1240,23 +1309,26 @@ class CableSegment(NetBoxModel):
 
     def clean(self):
         super().clean()
-        if self.cable_id:
-            from dcim.models import CableTermination
+        if self.cable_is_terminated():
+            return
+        replay = current_replay()
+        if replay is None:
+            raise ValidationError({"cable": UNTERMINATED_CABLE})
+        # The terminations may be replayed after this segment.
+        replay.unterminated.add(self.pk)
 
-            a_exists = CableTermination.objects.filter(
-                cable=self.cable,
-                cable_end="A",
-            ).exists()
-            b_exists = CableTermination.objects.filter(
-                cable=self.cable,
-                cable_end="B",
-            ).exists()
-            if not (a_exists and b_exists):
-                raise ValidationError(
-                    {
-                        "cable": "Cable must have both A and B terminations before routing.",
-                    }
-                )
+    def cable_is_terminated(self):
+        """Whether the cable has terminations at both ends; True while no cable is set."""
+        if not self.cable_id:
+            return True
+        ends = CableTermination.objects.filter(cable_id=self.cable_id).values_list("cable_end", flat=True)
+        return {"A", "B"} <= set(ends)
+
+    def update_dependent_objects(self):
+        """Make the check clean() put off; netbox-branching calls this last."""
+        replay = current_replay()
+        if replay is not None and self.pk in replay.unterminated and not self.cable_is_terminated():
+            raise ValidationError(f"Cable segment {self}: {UNTERMINATED_CABLE}")
 
 
 class PlannedRoute(NetBoxModel):

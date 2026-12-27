@@ -62,19 +62,7 @@ def find_route(
         include_inactive=include_inactive,
     )
 
-    has_constraints = any(
-        [
-            avoid_pathway_types,
-            avoid_structure_types,
-            avoid_tenants,
-            tenant_only,
-            not include_inactive,
-        ]
-    )
-    if has_constraints:
-        graph = PathwayGraph.build_topology(pathway_qs=qs)
-    else:
-        graph = PathwayGraph.build_topology()
+    graph = PathwayGraph.build_topology(pathway_qs=qs)
 
     _apply_graph_constraints(
         graph,

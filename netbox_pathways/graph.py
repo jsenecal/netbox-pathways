@@ -63,27 +63,16 @@ class PathwayGraph:
         instance = cls._build_base(site_id=site_id, include_metadata=True)
         return instance
 
-    # Module-level topology cache
-    _topo_cache = None
-    _topo_cache_time = 0
-    _TOPO_TTL = 300  # seconds
-
     @classmethod
     def build_topology(cls, pathway_qs=None):
         """Build lightweight graph for route-finding only.
 
-        Uses values_list() to skip ORM model instantiation entirely.
-        Cached for 5 minutes when using the default queryset (pathway_qs is None).
-        When pathway_qs is provided, the cache is bypassed entirely.
+        Uses values_list() to skip ORM model instantiation entirely. Every
+        call builds a new graph: the route engine removes nodes and reweights
+        edges in place, and which pathways exist depends on the active branch
+        when netbox-branching is in use, so a graph cannot be shared between
+        requests. Copying a shared one costs as much as building it.
         """
-        import time
-
-        use_cache = pathway_qs is None
-        if use_cache:
-            now = time.time()
-            if cls._topo_cache and (now - cls._topo_cache_time) < cls._TOPO_TTL:
-                return cls._topo_cache
-
         instance = cls()
 
         # Fast path: raw tuples, no model instances, no joins for geo
@@ -154,9 +143,6 @@ class PathwayGraph:
         # (2ms on 37k edges). A* heuristic would require 30k coordinate
         # transforms which takes longer than the Dijkstra itself.
 
-        if use_cache:
-            cls._topo_cache = instance
-            cls._topo_cache_time = now
         return instance
 
     @classmethod
@@ -259,9 +245,7 @@ class PathwayGraph:
         """Cheapest route from any source node to any target node.
 
         Returns (total_cost, [pathway_ids]) or None. One Dijkstra pass over all
-        sources at once, rather than |sources| x |targets| passes -- and without
-        mutating the graph, which matters because build_topology() caches it
-        across requests.
+        sources at once, rather than |sources| x |targets| passes.
         """
         source_set = {node for node in sources if node in self.graph}
         target_set = {node for node in targets if node in self.graph}

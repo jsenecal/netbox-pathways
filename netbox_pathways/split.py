@@ -312,12 +312,7 @@ def _reroute_segments(pairs):
             comments = segment.comments
             peer_pks = list(segment.lashed_with.values_list("pk", flat=True))
             segment.delete()
-            shift = len(children) - 1
-            if shift:
-                later = CableSegment.objects.filter(cable=cable, sequence__gt=sequence).order_by("-sequence")
-                for later_segment in later:
-                    later_segment.sequence += shift
-                    later_segment.save()
+            CableSegment.objects.make_room(cable, sequence + 1, len(children) - 1)
             new_segments = [
                 CableSegment.objects.create(
                     cable=cable,

@@ -2,7 +2,6 @@ import pytest
 from django.contrib.gis.geos import LineString, Point
 
 from netbox_pathways.geo import get_srid
-from netbox_pathways.graph import PathwayGraph
 from netbox_pathways.models import CableSegment, Pathway, Structure
 from netbox_pathways.route_engine import find_route
 from tests.conftest import build_cable_with_terminations
@@ -39,12 +38,6 @@ def _circuit_cable_on(pathway, site):
 
 @pytest.mark.django_db
 class TestRouteEngine:
-    @pytest.fixture(autouse=True)
-    def _clear_graph_cache(self):
-        PathwayGraph._topo_cache = None
-        yield
-        PathwayGraph._topo_cache = None
-
     @pytest.fixture
     def srid(self):
         return get_srid()
@@ -123,6 +116,38 @@ class TestRouteEngine:
         cost, pathway_ids = result
         assert cost == 60
         assert len(pathway_ids) == 2
+
+    @pytest.mark.parametrize(
+        "constraints",
+        [
+            pytest.param(lambda n: {"avoid_structures": [n["structures"][2].pk]}, id="avoid"),
+            pytest.param(lambda n: {"must_pass_through": [n["structures"][1].pk]}, id="waypoint"),
+        ],
+    )
+    def test_constraints_end_with_the_search(self, network, constraints):
+        """One user's constraints do not shape the next user's route (#218)."""
+        s = network["structures"]
+        ends = {"start_node": ("structure", s[0].pk), "end_node": ("structure", s[3].pk), "include_inactive": True}
+        expected = find_route(**ends)
+        assert expected[0] == 35
+
+        find_route(**ends, **constraints(network))
+        assert find_route(**ends) == expected
+
+    def test_new_pathway_is_routable_at_once(self, network, srid):
+        """A pathway drawn after a search is used by the next one (#218)."""
+        s = network["structures"]
+        ends = {"start_node": ("structure", s[0].pk), "end_node": ("structure", s[3].pk), "include_inactive": True}
+        assert find_route(**ends)[0] == 35
+
+        shortcut = Pathway.objects.create(
+            pathway_type="conduit",
+            start_structure=s[0],
+            end_structure=s[3],
+            geometry=LineString((0, 0), (0.03, 0.03), srid=srid),
+            length=1,
+        )
+        assert find_route(**ends) == (1, [shortcut.pk])
 
     def test_avoid_structure(self, network):
         """Removing S1 disconnects S0 from all other nodes."""
@@ -236,26 +261,6 @@ class TestRouteEngine:
         assert result is not None
         cost, _ids = result
         assert cost == 35
-
-    def test_cached_graph_bypassed_with_constraints(self, network):
-        """When constraints produce a filtered queryset, cache is bypassed."""
-        s = network["structures"]
-        # First call populates cache
-        result1 = find_route(
-            start_node=("structure", s[0].pk),
-            end_node=("structure", s[3].pk),
-        )
-        assert result1 is not None
-
-        # Second call with constraints should bypass cache and use filtered qs
-        result2 = find_route(
-            start_node=("structure", s[0].pk),
-            end_node=("structure", s[3].pk),
-            avoid_pathway_types=["aerial"],
-        )
-        assert result2 is not None
-        # With aerial excluded, cost must be different
-        assert result2[0] == 60
 
     def test_prefer_in_use_factor(self, network, srid):
         """In-use preference should reduce weight of pathways carrying cables."""
